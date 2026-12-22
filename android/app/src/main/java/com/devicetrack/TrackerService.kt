@@ -17,6 +17,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.widget.Toast
 import java.util.concurrent.Executors
@@ -63,15 +64,24 @@ class TrackerService : Service() {
         }
     }
 
+    /** Who held the phone the last time we heard from the server (to spot a return). */
+    private var lastHolder: String? = null
+    private var lastWake = 0L
+    /** Set when the phone is returned while in someone's hand: don't ask again until the next unlock. */
+    private var quietUntilUnlock = false
+
     private val afterSnooze = Runnable {
-        val unlockedAndOn = getSystemService(PowerManager::class.java).isInteractive &&
-            !getSystemService(KeyguardManager::class.java).isKeyguardLocked
-        if (unlockedAndOn && prefs.state()?.holderId == null) showCheckIn(prefs.state())
+        if (isInUse() && !isHeld(prefs.state()) && !snoozed() && !quietUntilUnlock) showCheckIn(prefs.state())
     }
 
     private val unlockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == Intent.ACTION_USER_PRESENT) onUnlock()
+            android.util.Log.d("DeviceTrack", "broadcast ${intent.action} keyguardLocked=${getSystemService(KeyguardManager::class.java).isKeyguardLocked}")
+            when (intent.action) {
+                Intent.ACTION_USER_PRESENT -> onUnlock()
+                // Phones with no lock screen (or "Stay awake") may never send USER_PRESENT.
+                Intent.ACTION_SCREEN_ON -> if (!getSystemService(KeyguardManager::class.java).isKeyguardLocked) onUnlock()
+            }
         }
     }
 
@@ -79,9 +89,10 @@ class TrackerService : Service() {
         super.onCreate()
         prefs = Prefs(this)
         api = Api(prefs)
-        overlay = CheckInOverlay(this, onPick = ::checkout, onSnooze = ::snooze)
+        lastHolder = prefs.state()?.holderId
+        overlay = CheckInOverlay(this, onPick = ::checkout, onAddName = ::addAndCheckout, onSnooze = ::snooze)
         createChannels()
-        val filter = IntentFilter(Intent.ACTION_USER_PRESENT)
+        val filter = IntentFilter(Intent.ACTION_USER_PRESENT).apply { addAction(Intent.ACTION_SCREEN_ON) }
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(unlockReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         else registerReceiver(unlockReceiver, filter)
         main.post(heartbeat)
@@ -118,20 +129,27 @@ class TrackerService : Service() {
 
     private fun snoozed() = System.currentTimeMillis() < prefs.snoozeUntil
 
+    /** Checked out, or checked out offline and waiting to be sent. */
+    private fun isHeld(s: DtState?) = s?.holderId != null || prefs.pendingCheckoutUser.isNotEmpty()
+
+    /** Screen on and unlocked: someone is holding the phone right now. */
+    private fun isInUse() = getSystemService(PowerManager::class.java).isInteractive &&
+        !getSystemService(KeyguardManager::class.java).isKeyguardLocked
+
     private fun onUnlock() {
         if (!prefs.enrolled) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastWake < 2000) return // SCREEN_ON and USER_PRESENT can both fire for one unlock
+        lastWake = now
+        quietUntilUnlock = false
         // Show instantly from the cached state, then confirm with the server.
         val cached = prefs.state()
-        if (cached?.holderId == null && !snoozed()) showCheckIn(cached)
+        android.util.Log.d("DeviceTrack", "unlock held=${isHeld(cached)} snoozed=${snoozed()}")
+        if (!isHeld(cached) && !snoozed()) showCheckIn(cached)
         io.execute {
             flushPendingCheckout()
             val fresh = runCatching { api.unlock(Battery.read(this)) }.getOrNull()
-            main.post {
-                if (fresh == null) return@post
-                if (fresh.holderId != null) overlay.dismiss()
-                else if (!snoozed()) showCheckIn(fresh)
-                refreshNotification(fresh)
-            }
+            main.post { if (fresh != null) applyState(fresh, fromUnlock = true) }
         }
     }
 
@@ -141,13 +159,40 @@ class TrackerService : Service() {
             flushPendingCheckout()
             val s = runCatching { api.heartbeat(Battery.read(this)) }.getOrNull()
             main.post {
-                if (s != null) {
-                    if (s.holderId != null) overlay.dismiss() else if (overlay.isShowing) overlay.show(s)
-                    refreshNotification(s)
-                }
+                if (s != null) applyState(s)
                 if (!prefs.enrolled) refreshNotification(null)
             }
         }
+    }
+
+    /**
+     * One place that reacts to the server's answer:
+     *  - someone has it: hide the screen and forget any "quick look"
+     *  - it was just returned (from the phone, chat or dashboard): forget the "quick look" so the
+     *    next person is asked at the next unlock — but not now, the one returning it is still holding it
+     *  - nobody has it and nobody snoozed: ask whoever is using it
+     */
+    private fun applyState(s: DtState, fromUnlock: Boolean = false) {
+        val justReturned = lastHolder != null && s.holderId == null
+        android.util.Log.d("DeviceTrack", "state holder=${s.holderId} justReturned=$justReturned fromUnlock=$fromUnlock inUse=${isInUse()} quiet=$quietUntilUnlock showing=${overlay.isShowing}")
+        lastHolder = s.holderId
+        if (s.holderId != null) {
+            prefs.snoozeUntil = 0
+            main.removeCallbacks(afterSnooze)
+            overlay.dismiss()
+            getSystemService(NotificationManager::class.java).cancel(PROMPT_ID)
+        } else {
+            if (justReturned) {
+                prefs.snoozeUntil = 0
+                main.removeCallbacks(afterSnooze)
+                if (!fromUnlock) quietUntilUnlock = true
+            }
+            when {
+                overlay.isShowing -> overlay.show(s)
+                isInUse() && !isHeld(s) && !snoozed() && !quietUntilUnlock -> showCheckIn(s)
+            }
+        }
+        refreshNotification(s)
     }
 
     private fun flushPendingCheckout() {
@@ -158,6 +203,7 @@ class TrackerService : Service() {
     }
 
     private fun showCheckIn(state: DtState?) {
+        android.util.Log.d("DeviceTrack", "showCheckIn canDraw=${Settings.canDrawOverlays(this)}")
         if (Settings.canDrawOverlays(this)) {
             overlay.show(state)
         } else {
@@ -183,18 +229,39 @@ class TrackerService : Service() {
         io.execute {
             val result = runCatching { api.checkout(user.id) }
             main.post {
-                overlay.dismiss()
-                getSystemService(NotificationManager::class.java).cancel(PROMPT_ID)
                 result.onSuccess {
-                    refreshNotification(it)
+                    overlay.dismiss()
+                    getSystemService(NotificationManager::class.java).cancel(PROMPT_ID)
+                    applyState(it)
                     toast("Checked out to ${user.name}")
                 }.onFailure {
                     if (it is ApiException) {
-                        toast("Couldn't check in: ${it.message}")
+                        overlay.showError("Couldn't check out: ${it.message}") // e.g. phone is in maintenance
                     } else {
+                        overlay.dismiss()
                         prefs.pendingCheckoutUser = user.id // offline: send it later
                         toast("Offline — will check in ${user.name} when back online")
                     }
+                }
+            }
+        }
+    }
+
+    /** "My name isn't in the list": the server adds the developer, then checks out to them. */
+    private fun addAndCheckout(name: String) {
+        io.execute {
+            val result = runCatching { api.checkoutNew(name) }
+            main.post {
+                result.onSuccess {
+                    overlay.dismiss()
+                    getSystemService(NotificationManager::class.java).cancel(PROMPT_ID)
+                    applyState(it)
+                    toast("Added you and checked out to ${it.holderName ?: name}")
+                }.onFailure {
+                    overlay.showError(
+                        if (it is ApiException) it.message ?: "The server refused that name."
+                        else "No connection — adding a new name needs Wi-Fi or data. Try again, or tap “Just a quick look”.",
+                    )
                 }
             }
         }
@@ -205,8 +272,8 @@ class TrackerService : Service() {
             val result = runCatching { api.giveBack() }
             main.post {
                 result.onSuccess {
-                    refreshNotification(it)
                     toast("Device returned")
+                    applyState(it)
                 }.onFailure { toast("Couldn't return: ${it.message}") }
             }
         }
@@ -249,6 +316,13 @@ class TrackerService : Service() {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
+    private fun returnIntent() = PendingIntent.getActivity(
+        this, 4,
+        Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_RETURN, true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
     private fun buildNotification(state: DtState?): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val b = Notification.Builder(this, CH_STATUS)
@@ -262,7 +336,8 @@ class TrackerService : Service() {
             state?.holderName != null -> {
                 b.setContentTitle("Checked out: ${state.holderName}")
                     .setContentText(listOfNotNull(state.deviceName.ifEmpty { null }, state.officeName ?: "Away from office").joinToString(" · "))
-                    .addAction(Notification.Action.Builder(icon, "Return device", serviceIntent(ACTION_RETURN, 1)).build())
+                    // Opens a small "Where are you leaving it?" picker (offices) in the app.
+                    .addAction(Notification.Action.Builder(icon, "Return device", returnIntent()).build())
                     .addAction(Notification.Action.Builder(icon, "Switch user", serviceIntent(ACTION_CHECK_IN, 2)).build())
             }
             else -> {

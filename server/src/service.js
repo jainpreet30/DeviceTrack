@@ -36,6 +36,7 @@ export function createService({ store, notifier = nullNotifier, offices = [], ru
         holder: d.holder_id ? { id: d.holder_id, name: d.holder_name, since: d.held_since } : null,
         office: d.office ? { id: d.office, name: officeName(offices, d.office) } : null,
         users: await store.listActiveUsers(),
+        offices: offices.map((o) => ({ id: o.id, name: o.name })), // picked from when returning
         serverTime: clock(),
       };
     },
@@ -100,12 +101,17 @@ export function createService({ store, notifier = nullNotifier, offices = [], ru
     },
 
     /** End the current check-out. `byUserId` is who asked (null for the phone or a rule). */
-    async giveBack(deviceId, { reason, byUserId = null, via, actor }) {
+    async giveBack(deviceId, { reason, byUserId = null, via, actor, office = null }) {
       const now = clock();
       const device = await store.getDevice(deviceId);
       if (!device) throw new UserError('Device not found.');
-      if (!device.holder_id) return { device, ended: null };
+      if (office && !offices.some((o) => o.id === office)) throw new UserError('Unknown office.');
+      if (!device.holder_id) {
+        if (office) await store.setReturnOffice(deviceId, office);
+        return { device: office ? await store.getDevice(deviceId) : device, ended: null };
+      }
       const ended = await store.endSession(deviceId, reason, now);
+      if (office) await store.setReturnOffice(deviceId, office);
       const fresh = await store.getDevice(deviceId);
       const where = locationText(fresh, offices);
       const label = b(deviceLabel(fresh));

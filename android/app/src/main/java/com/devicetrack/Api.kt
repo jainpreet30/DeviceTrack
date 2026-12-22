@@ -10,6 +10,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 data class DtUser(val id: String, val name: String)
+data class DtOffice(val id: String, val name: String)
 
 data class DtState(
     val deviceName: String,
@@ -17,6 +18,7 @@ data class DtState(
     val holderName: String?,
     val officeName: String?,
     val users: List<DtUser>,
+    val offices: List<DtOffice> = emptyList(),
 ) {
     companion object {
         fun parse(o: JSONObject): DtState {
@@ -33,6 +35,9 @@ data class DtState(
                 holderName = holder?.optString("name")?.takeIf { it.isNotEmpty() },
                 officeName = office?.optString("name")?.takeIf { it.isNotEmpty() },
                 users = users,
+                offices = o.optJSONArray("offices")?.let { a ->
+                    (0 until a.length()).map { DtOffice(a.getJSONObject(it).getString("id"), a.getJSONObject(it).getString("name")) }
+                } ?: emptyList(),
             )
         }
     }
@@ -120,7 +125,11 @@ class Api(private val prefs: Prefs) {
     fun unlock(battery: Battery): DtState = keep(call("POST", "/unlock", battery.json()))
     fun heartbeat(battery: Battery): DtState = keep(call("POST", "/heartbeat", battery.json()))
     fun checkout(userId: String): DtState = keep(call("POST", "/checkout", JSONObject().put("userId", userId)))
-    fun giveBack(): DtState = keep(call("POST", "/return", JSONObject()))
+    /** [officeId]: where the phone is being left ("I left it in 411"), or null to not say. */
+    fun giveBack(officeId: String? = null): DtState =
+        keep(call("POST", "/return", JSONObject().apply { if (officeId != null) put("office", officeId) }))
+    /** Adds the developer if their name is new (reuses it otherwise), then checks out to them. */
+    fun checkoutNew(name: String): DtState = keep(call("POST", "/checkout-new", JSONObject().put("name", name)))
 }
 
 data class Battery(val level: Int?, val charging: Boolean?) {

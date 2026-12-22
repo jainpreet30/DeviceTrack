@@ -75,7 +75,13 @@ export function createStore(db) {
     async touchDevice(id, { office, ip, battery, charging, unlock }, now = new Date()) {
       await db.query(
         `update devices
-            set last_seen = $2, last_ip = $3, office = $4, last_office = coalesce($4, last_office),
+            set last_seen = $2, last_ip = $3,
+                -- Office Wi-Fi wins. Without it, a free phone stays in the office it was returned to.
+                office = coalesce($4, case when not exists (
+                           select 1 from sessions s where s.device_id = devices.id and s.ended_at is null)
+                         then return_office end),
+                return_office = case when $4 is null then return_office end,
+                last_office = coalesce($4, last_office),
                 battery = coalesce($5, battery), charging = coalesce($6, charging),
                 last_unlock_at = case when $7 then $2 else last_unlock_at end,
                 missing_notified = false
@@ -135,11 +141,17 @@ export function createStore(db) {
       );
     },
 
-    startSession: (deviceId, userId, office, now = new Date()) =>
-      one(
+    /** "I left it in office X" when returning from the phone. */
+    setReturnOffice: (deviceId, office) =>
+      db.query('update devices set return_office = $2, office = $2, last_office = $2 where id = $1', [deviceId, office]),
+
+    async startSession(deviceId, userId, office, now = new Date()) {
+      await db.query('update devices set return_office = null where id = $1', [deviceId]);
+      return one(
         `insert into sessions (device_id, user_id, office, started_at) values ($1, $2, $3, $4) returning *`,
         [deviceId, userId, office ?? null, now],
-      ),
+      );
+    },
 
     markReminded: (sessionId, now = new Date()) =>
       db.query('update sessions set last_reminded_at = $2 where id = $1', [sessionId, now]),
@@ -167,6 +179,10 @@ export function createStore(db) {
       await db.query(`update users set active = false where source = 'chat' and not (chat_id = any($1::text[]))`, [ids]);
     },
 
+    /** Case-insensitive exact name match; active developers first. */
+    findUserByName: (name) =>
+      one(`select chat_id as id, name, active from users where lower(trim(name)) = lower(trim($1))
+           order by active desc, updated_at desc limit 1`, [name]),
     /** Developers added by hand (dashboard or DEVELOPERS). Existing ones are left as they are. */
     async addManualUser(name, now = new Date()) {
       const base = `dev-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x'}`;

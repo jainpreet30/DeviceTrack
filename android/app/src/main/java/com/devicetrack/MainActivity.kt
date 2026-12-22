@@ -19,6 +19,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import kotlin.concurrent.thread
 
 /**
@@ -29,6 +30,7 @@ class MainActivity : Activity() {
 
     companion object {
         const val EXTRA_CHECK_IN = "checkIn"
+        const val EXTRA_RETURN = "return"
     }
 
     private lateinit var prefs: Prefs
@@ -54,6 +56,10 @@ class MainActivity : Activity() {
         if (intent?.getBooleanExtra(EXTRA_CHECK_IN, false) == true) {
             intent.removeExtra(EXTRA_CHECK_IN)
             pickDeveloper()
+        }
+        if (intent?.getBooleanExtra(EXTRA_RETURN, false) == true) {
+            intent.removeExtra(EXTRA_RETURN)
+            returnDevice(fromNotification = true)
         }
     }
 
@@ -108,7 +114,7 @@ class MainActivity : Activity() {
 
         row {
             button("Check in", it) { pickDeveloper() }
-            if (s?.holderId != null) button("Return device", it) { act { api.giveBack() } }
+            if (s?.holderId != null) button("Return device", it) { returnDevice() }
         }
 
         heading("Setup checklist")
@@ -168,30 +174,75 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun pickDeveloper() {
-        val users = prefs.state()?.users.orEmpty()
-        if (users.isEmpty()) {
-            AlertDialog.Builder(this).setMessage("Couldn't load the developer list. Check the network and try again.")
-                .setPositiveButton("OK", null).show()
-            refresh()
+    /** Ask which office the phone is being left in, then return it. */
+    private fun returnDevice(fromNotification: Boolean = false) {
+        val done = { if (fromNotification) finish() }
+        val offices = prefs.state()?.offices.orEmpty()
+        if (offices.isEmpty()) {
+            act(onDone = done) { api.giveBack() }
             return
         }
         AlertDialog.Builder(this)
-            .setTitle("Who's using this phone?")
-            .setItems(users.map { it.name }.toTypedArray()) { _, i -> act { api.checkout(users[i].id) } }
+            .setTitle("Where are you leaving it?")
+            .setItems(offices.map { it.name }.toTypedArray()) { _, i -> act(onDone = done) { api.giveBack(offices[i].id) } }
+            .setNegativeButton("Cancel") { _, _ -> done() }
+            .setOnCancelListener { done() }
+            .show()
+    }
+
+    private fun pickDeveloper() {
+        val s = prefs.state()
+        // The person who already has the phone isn't offered again.
+        val users = s?.users.orEmpty().filter { it.id != s?.holderId }.sortedBy { it.name.lowercase() }
+        if (users.isEmpty()) {
+            AlertDialog.Builder(this).setMessage("Couldn't load the developer list. Check the network, or add your name.")
+                .setPositiveButton("Add my name") { _, _ -> addMyName() }
+                .setNegativeButton("Close", null).show()
+            refresh()
+            return
+        }
+        var picked = -1
+        AlertDialog.Builder(this)
+            .setTitle(s?.holderName?.let { "Who's taking it from $it?" } ?: "Who's using this phone?")
+            .setSingleChoiceItems(users.map { it.name }.toTypedArray(), -1) { _, i -> picked = i }
+            .setPositiveButton("Check out") { _, _ -> if (picked >= 0) act { api.checkout(users[picked].id) } }
+            .setNeutralButton("My name isn't listed") { _, _ -> addMyName() }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun addMyName() {
+        val input = EditText(this).apply {
+            hint = "Your full name"
+            setSingleLine()
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS
+        }
+        val wrap = android.widget.FrameLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(input) }
+        AlertDialog.Builder(this)
+            .setTitle("Add your name")
+            .setView(wrap)
+            .setPositiveButton("Add me and check out") { _, _ ->
+                val name = input.text.toString().trim().replace(Regex("\\s+"), " ")
+                if (name.length >= 2) act { api.checkoutNew(name) }
+            }
+            .setNegativeButton("Cancel", null)
             .show()
     }
 
     /** Run a server call in the background, then redraw. */
-    private fun act(block: () -> DtState) {
+    private fun act(onDone: () -> Unit = {}, block: () -> DtState) {
         thread {
             val r = runCatching(block)
             runOnUiThread {
-                r.onFailure {
+                TrackerService.start(this, TrackerService.ACTION_REFRESH)
+                r.onSuccess { s ->
+                    render()
+                    if (s.holderId == null) Toast.makeText(this, "Returned${s.officeName?.let { " · $it" } ?: ""}", Toast.LENGTH_SHORT).show()
+                    onDone()
+                }.onFailure {
+                    render()
                     AlertDialog.Builder(this).setMessage("Didn't work: ${it.message}").setPositiveButton("OK", null).show()
                 }
-                TrackerService.start(this, TrackerService.ACTION_REFRESH)
-                render()
             }
         }
     }

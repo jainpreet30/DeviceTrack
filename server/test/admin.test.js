@@ -145,3 +145,61 @@ test('hand-added devices are described by their set office, not as "away"', asyn
   assert.equal(locationText({ tracked: false, office: null, last_office: 'B' }, config.offices), 'Office B');
   assert.equal(locationText({ tracked: true, office: null, last_office: 'B' }, config.offices), 'away from office (last in Office B)');
 });
+
+test('phone: "my name is not listed" adds the developer, checks out, and shows on the dashboard', async () => {
+  const enroll = await (await fetch(`${base}/enroll`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enrollKey: 'enroll-key', platform: 'android', name: 'Galaxy A52', hardwareId: 'hw-new' }),
+  })).json();
+  const phone = (body) => fetch(`${base}/checkout-new`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${enroll.token}` },
+    body: JSON.stringify(body),
+  }).then(async (r) => ({ status: r.status, json: await r.json() }));
+
+  const r = await phone({ name: '  Meera   Shah ' });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.holder.name, 'Meera Shah');
+  assert.ok(r.json.users.some((u) => u.name === 'Meera Shah'), 'the phone list includes the new name');
+
+  // Same name again (any case) reuses the developer instead of making a duplicate.
+  const again = await phone({ name: 'meera shah' });
+  assert.equal(again.json.holder.id, r.json.holder.id);
+
+  const snap = (await call('/admin/snapshot')).json;
+  assert.equal(snap.developers.filter((d) => d.name === 'Meera Shah').length, 1);
+  assert.equal(snap.devices.find((d) => d.id === enroll.deviceId).holder.name, 'Meera Shah');
+  assert.ok(snap.events.some((e) => e.action === 'developer' && e.user_name === 'Meera Shah' && e.actor === 'phone'));
+
+  // Empty names and turned-off developers are refused.
+  assert.equal((await phone({ name: ' ' })).status, 400);
+  await call(`/admin/developers/${r.json.holder.id}`, { method: 'PATCH', body: { active: false } });
+  const off = await phone({ name: 'Meera Shah' });
+  assert.equal(off.status, 400);
+  assert.match(off.json.error, /turned off/);
+});
+
+test('phone: returning with an office keeps the phone there until office Wi-Fi says otherwise', async () => {
+  const enroll = await (await fetch(`${base}/enroll`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enrollKey: 'enroll-key', platform: 'android', name: 'Moto G', hardwareId: 'hw-ret' }),
+  })).json();
+  const phone = (path, body = {}) => fetch(`${base}${path}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${enroll.token}` },
+    body: JSON.stringify(body),
+  }).then(async (r) => ({ status: r.status, json: await r.json() }));
+
+  assert.deepEqual(enroll.state.offices.map((o) => o.id), ['A', 'B'], 'the phone gets the list to pick from');
+  await phone('/checkout', { userId: 'dev-rahul' });
+  assert.equal((await phone('/return', { office: 'nope' })).status, 400);
+  const r = await phone('/return', { office: 'B' });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.holder, null);
+  assert.equal(r.json.office.id, 'B', 'the chosen office beats the Wi-Fi seen at that moment');
+
+  const snap = (await call('/admin/snapshot')).json;
+  assert.equal(snap.devices.find((d) => d.id === enroll.deviceId).lastOffice.name, 'Office B');
+  assert.ok(snap.events.some((e) => e.action === 'return' && e.device_id === enroll.deviceId && /Office B/.test(e.detail)));
+
+  // Later the phone reports from office A's Wi-Fi: the network wins.
+  assert.equal((await phone('/heartbeat')).json.office.id, 'A');
+});

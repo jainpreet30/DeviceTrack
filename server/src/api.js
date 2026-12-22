@@ -78,9 +78,28 @@ export function createApiRouter({ store, service, config }) {
     res.json(await service.state(req.device.id));
   });
 
+  /**
+   * "My name isn't in the list": adds the developer (or reuses an existing one with the
+   * same name) and checks the phone out to them. The dashboard picks it up on its next poll.
+   */
+  router.post('/checkout-new', async (req, res) => {
+    const name = str(req.body?.name, 60).replace(/\s+/g, ' ');
+    if (name.length < 2) throw new UserError('Please enter your name.');
+    await service.report(req.device, req.ip);
+    let user = await store.findUserByName(name);
+    if (user && !user.active) throw new UserError(`“${user.name}” was turned off on the dashboard. Ask an admin to turn it back on.`);
+    if (!user) {
+      user = await store.addManualUser(name);
+      await store.logEvent({ action: 'developer', device: req.device, userName: user.name, actor: 'phone', detail: 'added from the phone' });
+    }
+    await service.checkout(req.device.id, user.id, 'app');
+    res.json(await service.state(req.device.id));
+  });
+
   router.post('/return', async (req, res) => {
     await service.report(req.device, req.ip);
-    await service.giveBack(req.device.id, { reason: 'returned', via: 'app' });
+    const office = str(req.body?.office, 40) || null; // "I left it in …", chosen on the phone
+    await service.giveBack(req.device.id, { reason: 'returned', via: 'app', office });
     res.json(await service.state(req.device.id));
   });
 
