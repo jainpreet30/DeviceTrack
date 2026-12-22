@@ -1,0 +1,107 @@
+# Everything on one server: Mattermost + DeviceTrack + Postgres + Caddy (automatic HTTPS).
+# Start with ./setup.sh, which creates .env and runs `docker compose up -d --build`.
+name: devicetrack
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run ./setup.sh first}
+      POSTGRES_DB: mattermost
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres-init.sql:/docker-entrypoint-initdb.d/10-devicetrack.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d mattermost"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  mattermost:
+    image: mattermost/mattermost-team-edition:${MATTERMOST_VERSION:-12.1}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      TZ: ${TIMEZONE:-UTC}
+      MM_SQLSETTINGS_DRIVERNAME: postgres
+      MM_SQLSETTINGS_DATASOURCE: postgres://app:${POSTGRES_PASSWORD}@postgres:5432/mattermost?sslmode=disable&connect_timeout=10
+      MM_SERVICESETTINGS_SITEURL: https://${CHAT_DOMAIN}
+      # Needed by DeviceTrack: a bot account with a token, a custom /device command,
+      # and permission for Mattermost to call DeviceTrack on the internal Docker network.
+      MM_SERVICESETTINGS_ENABLEBOTACCOUNTCREATION: "true"
+      MM_SERVICESETTINGS_ENABLEUSERACCESSTOKENS: "true"
+      MM_SERVICESETTINGS_ENABLECOMMANDS: "true"
+      MM_SERVICESETTINGS_ALLOWEDUNTRUSTEDINTERNALCONNECTIONS: devicetrack
+      MM_BLEVESETTINGS_INDEXDIR: /mattermost/bleve-indexes
+    volumes:
+      - mm-config:/mattermost/config
+      - mm-data:/mattermost/data
+      - mm-logs:/mattermost/logs
+      - mm-plugins:/mattermost/plugins
+      - mm-client-plugins:/mattermost/client/plugins
+      - mm-bleve:/mattermost/bleve-indexes
+
+  devicetrack:
+    build: ../server
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mattermost:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgres://app:${POSTGRES_PASSWORD}@postgres:5432/devicetrack
+      ENROLL_KEY: ${ENROLL_KEY:?Run ./setup.sh first}
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}
+      DEVELOPERS: ${DEVELOPERS:-}
+      OFFICES: ${OFFICES:-[]}
+      TIMEZONE: ${TIMEZONE:-UTC}
+      TRUST_PROXY: "1"
+      CHAT_PLATFORM: mattermost
+      # Mattermost and DeviceTrack talk to each other inside Docker.
+      MATTERMOST_URL: http://mattermost:8065
+      PUBLIC_URL: http://devicetrack:3000
+      # Filled in by the Mattermost setup script (see README-SERVER.md).
+      MATTERMOST_BOT_TOKEN: ${MATTERMOST_BOT_TOKEN:-}
+      MATTERMOST_SLASH_TOKEN: ${MATTERMOST_SLASH_TOKEN:-}
+      MATTERMOST_TEAM_ID: ${MATTERMOST_TEAM_ID:-}
+      MATTERMOST_LOG_CHANNEL: ${MATTERMOST_LOG_CHANNEL:-}
+      MATTERMOST_DASHBOARD_CHANNEL: ${MATTERMOST_DASHBOARD_CHANNEL:-}
+      MATTERMOST_DEVELOPERS_CHANNEL: ${MATTERMOST_DEVELOPERS_CHANNEL:-}
+      ADMIN_USERS: ${ADMIN_USERS:-}
+      # Optional iOS push.
+      APNS_KEY_P8: ${APNS_KEY_P8:-}
+      APNS_KEY_ID: ${APNS_KEY_ID:-}
+      APNS_TEAM_ID: ${APNS_TEAM_ID:-}
+      APNS_BUNDLE_ID: ${APNS_BUNDLE_ID:-}
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [mattermost, devicetrack]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      CHAT_DOMAIN: ${CHAT_DOMAIN:?Run ./setup.sh first}
+      DEVICETRACK_DOMAIN: ${DEVICETRACK_DOMAIN:?Run ./setup.sh first}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  postgres-data:
+  mm-config:
+  mm-data:
+  mm-logs:
+  mm-plugins:
+  mm-client-plugins:
+  mm-bleve:
+  caddy-data:
+  caddy-config:

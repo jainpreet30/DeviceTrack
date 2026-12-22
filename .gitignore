@@ -1,0 +1,9 @@
+node_modules/
+server/data/
+.env
+.DS_Store
+ios/*.xcodeproj/
+ios/App/Info.plist
+ios/Widget/Info.plist
+ios/App/*.entitlements
+ios/Widget/*.entitlements

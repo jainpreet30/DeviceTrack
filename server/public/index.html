@@ -1,0 +1,939 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeviceTrack</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='6' y='2' width='12' height='20' rx='2.5' fill='%231d4ed8'/%3E%3Crect x='10' y='18' width='4' height='1.4' rx='.7' fill='white'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #f8fafc; --panel: #fff; --line: #e2e8f0; --line-soft: #f1f5f9;
+    --text: #0f172a; --muted: #64748b; --faint: #94a3b8;
+    --accent: #1d4ed8; --accent-hover: #1e40af; --accent-soft: rgba(29,78,216,.08);
+    --ok: #15803d; --ok-soft: #f0fdf4; --warn: #b45309; --warn-soft: #fffbeb;
+    --bad: #b91c1c; --bad-soft: #fef2f2; --taken: #1d4ed8;
+    --radius: 8px;
+    --mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  [hidden] { display: none !important; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .num { font-variant-numeric: tabular-nums; }
+
+  /* layout */
+  .app { display: flex; min-height: 100vh; }
+  aside { width: 228px; flex: none; background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; position: sticky; top: 0; height: 100vh; }
+  .brand { height: 60px; display: flex; align-items: center; gap: 10px; padding: 0 20px; border-bottom: 1px solid var(--line); font-weight: 700; font-size: 17px; letter-spacing: -.01em; }
+  .brand svg { width: 22px; height: 22px; }
+  nav { padding: 12px; display: flex; flex-direction: column; gap: 2px; flex: 1; }
+  nav button { display: flex; align-items: center; gap: 10px; border: 0; background: none; text-align: left; padding: 8px 12px; border-radius: 6px; color: #475569; font-weight: 500; }
+  nav button:hover { background: var(--line-soft); color: var(--text); }
+  nav button.active { background: var(--accent-soft); color: var(--accent); }
+  nav button svg { width: 16px; height: 16px; flex: none; }
+  nav .count { margin-left: auto; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
+  .side-foot { border-top: 1px solid var(--line); padding: 14px 16px; font-size: 12px; color: var(--muted); display: grid; gap: 6px; }
+  .side-foot .who { color: var(--text); font-weight: 500; }
+  .link-btn { border: 0; background: none; padding: 0; color: var(--accent); font-size: 12px; text-align: left; }
+  .link-btn:hover { text-decoration: underline; }
+
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  header.top { position: sticky; top: 0; z-index: 20; height: 60px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 28px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .crumbs { color: var(--muted); display: flex; gap: 8px; align-items: center; }
+  .crumbs b { color: var(--text); font-weight: 500; }
+  .live { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+  .live i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px rgba(21,128,61,.15); }
+  .live.off i { background: var(--bad); box-shadow: 0 0 0 3px rgba(185,28,28,.15); }
+  .top-actions { display: flex; align-items: center; gap: 14px; }
+  .mobile-nav { display: none; }
+  main { width: 100%; max-width: 1360px; margin: 0 auto; padding: 28px; }
+  .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 22px; flex-wrap: wrap; }
+  h1 { font-size: 22px; font-weight: 600; letter-spacing: -.015em; margin: 0; }
+  .sub { color: var(--muted); margin: 4px 0 0; }
+
+  /* buttons & inputs */
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid var(--line); background: var(--panel); padding: 7px 13px; border-radius: 6px; font-weight: 500; font-size: 13px; white-space: nowrap; }
+  .btn:hover { background: var(--line-soft); }
+  .btn svg { width: 14px; height: 14px; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover { background: var(--accent-hover); }
+  .btn.danger { color: var(--bad); }
+  .btn.danger:hover { background: var(--bad-soft); border-color: #fecaca; }
+  .btn.ghost { border-color: transparent; background: none; color: var(--accent); }
+  .btn.ghost:hover { background: var(--accent-soft); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .input, select.input, textarea.input { width: 100%; border: 1px solid #cbd5e1; background: #fff; border-radius: 6px; padding: 7px 10px; font-size: 13px; }
+  .input:focus, .seg button:focus-visible, .btn:focus-visible, nav button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .input:focus { border-color: var(--accent); outline-width: 1px; outline-offset: 0; }
+  label.f { display: grid; gap: 5px; font-size: 12px; font-weight: 500; color: #475569; }
+  label.f .hint { font-weight: 400; color: var(--faint); }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+
+  /* stats strip */
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 20px; }
+  .stat { padding: 16px 22px; border-left: 1px solid var(--line); }
+  .stat:first-child { border-left: 0; }
+  .stat .k { font-size: 12px; font-weight: 500; color: var(--muted); }
+  .stat .v { font-family: var(--mono); font-size: 24px; font-weight: 600; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .stat .v small { font-size: 14px; font-weight: 400; color: var(--faint); }
+  .stat .s { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .stat button { all: unset; cursor: pointer; display: block; }
+  .stat button:hover .k { color: var(--accent); }
+
+  /* toolbar */
+  .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+  .filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .search { position: relative; width: 260px; }
+  .search svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); width: 15px; height: 15px; color: var(--faint); pointer-events: none; }
+  .search .input { padding-left: 32px; }
+  .seg { display: inline-flex; gap: 2px; padding: 2px; background: rgba(226,232,240,.8); border-radius: 6px; }
+  .seg button { border: 0; background: none; padding: 4px 10px; border-radius: 4px; font-size: 12px; font-weight: 500; color: #475569; white-space: nowrap; }
+  .seg button:hover { color: var(--text); }
+  .seg button.on { background: #fff; color: var(--text); box-shadow: 0 1px 2px rgba(15,23,42,.08); }
+  select.small { width: auto; padding: 5px 8px; font-size: 12px; font-weight: 500; }
+
+  /* tables */
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; text-align: left; }
+  thead th { font-size: 12px; font-weight: 500; color: var(--muted); background: rgba(248,250,252,.8); padding: 10px 14px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  tbody td { padding: 10px 14px; border-top: 1px solid var(--line-soft); vertical-align: middle; font-size: 13px; }
+  tbody tr:first-child td { border-top: 0; }
+  tbody tr.click { cursor: pointer; }
+  tbody tr.click:hover { background: rgba(248,250,252,.9); }
+  .t-id { font-family: var(--mono); font-size: 12px; color: #475569; white-space: nowrap; }
+  .t-name { font-weight: 500; white-space: nowrap; }
+  .t-sub { font-size: 12px; color: var(--muted); max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .t-muted { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .t-right { text-align: right; }
+  .nowrap { white-space: nowrap; }
+  .foot { display: flex; justify-content: space-between; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--line-soft); background: rgba(248,250,252,.5); font-size: 12px; color: var(--muted); }
+  .empty { padding: 48px 16px; text-align: center; color: var(--muted); }
+  .empty b { display: block; color: var(--text); margin-bottom: 4px; font-weight: 500; }
+
+  .status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; white-space: nowrap; }
+  .status i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .st-available { color: var(--ok); }
+  .st-checked_out { color: var(--taken); }
+  .st-maintenance { color: var(--warn); }
+  .tag { display: inline-block; font-size: 11px; font-weight: 500; padding: 1px 6px; border-radius: 4px; background: var(--line-soft); color: #475569; white-space: nowrap; }
+  .tag.warn { background: var(--warn-soft); color: var(--warn); }
+  .tag.bad { background: var(--bad-soft); color: var(--bad); }
+  .tag.ok { background: var(--ok-soft); color: var(--ok); }
+  .batt { font-family: var(--mono); font-size: 12px; white-space: nowrap; }
+  .batt.low { color: var(--bad); }
+
+  /* side panel */
+  .scrim { position: fixed; inset: 0; background: rgba(15,23,42,.35); z-index: 40; }
+  .panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(460px, 100vw); background: var(--panel); z-index: 41; display: flex; flex-direction: column; box-shadow: -12px 0 32px rgba(15,23,42,.12); }
+  .panel-head { padding: 18px 22px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+  .panel-head h2 { font-size: 17px; margin: 0; font-weight: 600; }
+  .panel-body { padding: 20px 22px; overflow-y: auto; flex: 1; display: grid; gap: 22px; align-content: start; }
+  .panel-foot { padding: 14px 22px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; gap: 10px; }
+  .x { border: 0; background: none; padding: 4px; border-radius: 4px; color: var(--muted); }
+  .x:hover { background: var(--line-soft); color: var(--text); }
+  .x svg { width: 18px; height: 18px; display: block; }
+  .section-title { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: 0 0 10px; }
+  dl.facts { display: grid; grid-template-columns: 110px 1fr; gap: 7px 12px; margin: 0; font-size: 13px; }
+  dl.facts dt { color: var(--muted); }
+  dl.facts dd { margin: 0; }
+  .holder-box { border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; display: grid; gap: 10px; }
+  .holder-box .big { font-size: 15px; font-weight: 600; }
+  .inline { display: flex; gap: 8px; }
+  .inline .input { flex: 1; }
+  .timeline { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; font-size: 13px; }
+  .timeline li { display: grid; grid-template-columns: 92px 1fr; gap: 10px; }
+  .timeline .when { color: var(--muted); font-size: 12px; font-family: var(--mono); }
+
+  /* dialog */
+  dialog { border: 0; border-radius: 10px; padding: 0; width: min(460px, calc(100vw - 32px)); box-shadow: 0 24px 48px rgba(15,23,42,.2); color: var(--text); }
+  dialog::backdrop { background: rgba(15,23,42,.35); }
+  dialog form { display: grid; gap: 14px; padding: 22px; }
+  dialog h2 { margin: 0; font-size: 17px; font-weight: 600; }
+  dialog .acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+  .err { color: var(--bad); font-size: 13px; }
+
+  /* toast */
+  .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 60; padding: 9px 16px; border-radius: 6px; font-size: 13px; font-weight: 500; box-shadow: 0 8px 24px rgba(15,23,42,.15); border: 1px solid; }
+  .toast.ok { background: var(--ok-soft); border-color: #bbf7d0; color: #166534; }
+  .toast.error { background: var(--bad-soft); border-color: #fecaca; color: var(--bad); }
+
+  /* sign-in */
+  .gate { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+  .gate form { width: min(360px, 100%); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 28px; display: grid; gap: 14px; }
+  .gate h1 { display: flex; align-items: center; gap: 10px; }
+  .gate h1 svg { width: 24px; height: 24px; }
+
+  .banner { border: 1px solid #fde68a; background: var(--warn-soft); color: #92400e; border-radius: var(--radius); padding: 10px 14px; margin-bottom: 16px; font-size: 13px; }
+
+  @media (max-width: 960px) {
+    aside { display: none; }
+    .mobile-nav { display: flex; gap: 4px; overflow-x: auto; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+    .mobile-nav button { border: 0; background: none; padding: 6px 12px; border-radius: 6px; font-size: 13px; font-weight: 500; color: #475569; white-space: nowrap; }
+    .mobile-nav button.active { background: var(--accent-soft); color: var(--accent); }
+    header.top, main { padding-left: 16px; padding-right: 16px; }
+    .search { width: 100%; }
+    .stat { border-left: 0; border-top: 1px solid var(--line); }
+  }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-phone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5M12 7v5l4 2"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol>
+  <symbol id="i-logo" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5" fill="#1d4ed8"/><rect x="10" y="18" width="4" height="1.4" rx=".7" fill="#fff"/></symbol>
+</svg>
+
+<!-- Sign in -->
+<div class="gate" id="gate" hidden>
+  <form id="gate-form">
+    <h1><svg><use href="#i-logo"/></svg>DeviceTrack</h1>
+    <p class="sub" style="margin:0">Dashboard for the shared test phones.</p>
+    <label class="f">Your name <span class="hint">shown in the activity log</span>
+      <input class="input" name="user" autocomplete="name" maxlength="40" required></label>
+    <label class="f">Dashboard password
+      <input class="input" name="key" type="password" autocomplete="current-password" required></label>
+    <div class="err" id="gate-err" role="alert"></div>
+    <button class="btn primary" type="submit">Open dashboard</button>
+  </form>
+</div>
+
+<div class="app" id="app" hidden>
+  <aside>
+    <div class="brand"><svg><use href="#i-logo"/></svg>DeviceTrack</div>
+    <nav aria-label="Sections" id="nav"></nav>
+    <div class="side-foot">
+      <div>Signed in as <span class="who" id="who"></span></div>
+      <div id="chat-line"></div>
+      <button class="link-btn" id="sign-out" type="button">Sign out</button>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="top">
+      <div class="crumbs">Inventory <span aria-hidden="true">/</span> <b id="crumb">Devices</b></div>
+      <div class="top-actions">
+        <span class="live" id="live" title="Updates every few seconds"><i></i><span>Live</span></span>
+        <button class="btn primary" id="top-action" type="button"></button>
+      </div>
+    </header>
+    <nav class="mobile-nav" id="mobile-nav" aria-label="Sections"></nav>
+
+    <main>
+      <div class="page-head">
+        <div><h1 id="title"></h1><p class="sub" id="subtitle"></p></div>
+      </div>
+
+      <!-- Devices -->
+      <section id="view-devices">
+        <div class="stats" id="stats"></div>
+        <div class="toolbar">
+          <div class="filters">
+            <div class="search"><svg><use href="#i-search"/></svg>
+              <input class="input" id="q" type="search" placeholder="Search name, model, tag or holder" aria-label="Search devices"></div>
+            <div class="seg" id="f-office" role="group" aria-label="Office"></div>
+            <div class="seg" id="f-status" role="group" aria-label="Status"></div>
+            <select class="input small" id="f-platform" aria-label="Platform">
+              <option value="">All OS</option><option value="android">Android</option><option value="ios">iOS</option>
+            </select>
+          </div>
+          <button class="btn" id="export" type="button"><svg><use href="#i-download"/></svg>Export CSV</button>
+        </div>
+        <div class="card">
+          <div class="scroll">
+            <table>
+              <thead><tr>
+                <th>ID</th><th>Device</th><th>OS</th><th>Location</th><th>Status</th><th>Holder</th><th>Battery</th><th>Last seen</th><th class="t-right"><span class="sr">Action</span></th>
+              </tr></thead>
+              <tbody id="device-rows"></tbody>
+            </table>
+          </div>
+          <div class="foot"><span id="device-count"></span><span>Click a device to assign, return or edit it</span></div>
+        </div>
+      </section>
+
+      <!-- Developers -->
+      <section id="view-developers" hidden>
+        <div class="toolbar">
+          <div class="filters">
+            <div class="search"><svg><use href="#i-search"/></svg>
+              <input class="input" id="dq" type="search" placeholder="Search developers" aria-label="Search developers"></div>
+            <div class="seg" id="f-active" role="group" aria-label="Show"></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="scroll">
+            <table>
+              <thead><tr><th>Name</th><th>Source</th><th>Holding</th><th>Last check-out</th><th>Status</th><th class="t-right"></th></tr></thead>
+              <tbody id="dev-rows"></tbody>
+            </table>
+          </div>
+          <div class="foot"><span id="dev-count"></span><span id="dev-note"></span></div>
+        </div>
+      </section>
+
+      <!-- Activity -->
+      <section id="view-activity" hidden>
+        <div class="toolbar">
+          <div class="filters">
+            <div class="search"><svg><use href="#i-search"/></svg>
+              <input class="input" id="aq" type="search" placeholder="Search device, developer or detail" aria-label="Search activity"></div>
+            <div class="seg" id="f-action" role="group" aria-label="Type"></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="scroll">
+            <table>
+              <thead><tr><th>When</th><th>Event</th><th>Device</th><th>Developer</th><th>By</th><th>Detail</th></tr></thead>
+              <tbody id="event-rows"></tbody>
+            </table>
+          </div>
+          <div class="foot"><span id="event-count"></span><span>Latest 300 events</span></div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<!-- Device panel -->
+<div class="scrim" id="scrim" hidden></div>
+<section class="panel" id="panel" hidden role="dialog" aria-modal="true" aria-labelledby="p-title">
+  <div class="panel-head">
+    <div><h2 id="p-title"></h2><div class="t-muted" id="p-sub"></div></div>
+    <button class="x" id="p-close" type="button" aria-label="Close"><svg><use href="#i-x"/></svg></button>
+  </div>
+  <div class="panel-body" id="p-body"></div>
+  <div class="panel-foot">
+    <button class="btn danger" id="p-delete" type="button">Remove device</button>
+    <button class="btn" id="p-done" type="button">Close</button>
+  </div>
+</section>
+
+<!-- Add device -->
+<dialog id="add-device">
+  <form method="dialog" id="add-device-form">
+    <h2>Add a device by hand</h2>
+    <p class="sub" style="margin:0">For phones without the DeviceTrack app (for example iPhones). Phones with the app add themselves when they enroll.</p>
+    <label class="f">Name <input class="input" name="name" maxlength="120" required placeholder="Pixel 4a"></label>
+    <div class="row2">
+      <label class="f">Platform <select class="input" name="platform"><option value="android">Android</option><option value="ios">iOS</option></select></label>
+      <label class="f">OS version <input class="input" name="osVersion" maxlength="40" placeholder="14"></label>
+    </div>
+    <div class="row2">
+      <label class="f">Model <input class="input" name="model" maxlength="120" placeholder="Google Pixel 4a"></label>
+      <label class="f">Asset tag <input class="input" name="assetTag" maxlength="40" placeholder="MOB-001"></label>
+    </div>
+    <label class="f">Office <select class="input" name="office" id="add-office"></select></label>
+    <label class="f">Notes <textarea class="input" name="notes" rows="2" maxlength="500"></textarea></label>
+    <div class="err" id="add-device-err" role="alert"></div>
+    <div class="acts"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" value="ok">Add device</button></div>
+  </form>
+</dialog>
+
+<!-- Add developer -->
+<dialog id="add-dev">
+  <form method="dialog" id="add-dev-form">
+    <h2>Add a developer</h2>
+    <p class="sub" style="margin:0" id="add-dev-note"></p>
+    <label class="f">Name <input class="input" name="name" maxlength="60" required placeholder="Priya Sharma"></label>
+    <div class="err" id="add-dev-err" role="alert"></div>
+    <div class="acts"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" value="ok">Add developer</button></div>
+  </form>
+</dialog>
+
+<!-- Confirm -->
+<dialog id="confirm">
+  <form method="dialog">
+    <h2 id="confirm-title"></h2>
+    <p class="sub" style="margin:0" id="confirm-text"></p>
+    <div class="acts"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" value="ok" id="confirm-ok"></button></div>
+  </form>
+</dialog>
+
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script>
+'use strict';
+// ---------- state ----------
+const S = {
+  key: sessionStorage.getItem('dt-key') || localStorage.getItem('dt-key') || '',
+  user: localStorage.getItem('dt-user') || '',
+  view: (location.hash || '#devices').slice(1),
+  data: null,
+  openDevice: null,
+  f: { q: '', office: '', status: '', platform: '', dq: '', active: 'active', aq: '', action: '' },
+  online: true,
+};
+const VIEWS = {
+  devices: { label: 'Devices', icon: 'i-phone', title: 'Shared test devices', sub: 'Who has each phone, and which office it is in. Updates live.', action: 'Add device' },
+  developers: { label: 'Developers', icon: 'i-users', title: 'Developers', sub: 'The names shown on the phones\u2019 \u201cWho\u2019s using this phone?\u201d screen.', action: 'Add developer' },
+  activity: { label: 'Activity', icon: 'i-history', title: 'Activity log', sub: 'Every check-out, return, move and change, newest first.', action: null },
+};
+if (!VIEWS[S.view]) S.view = 'devices';
+
+// ---------- helpers ----------
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+const osName = (p) => (p === 'ios' ? 'iOS' : 'Android');
+const STATUS_LABEL = { available: 'Available', checked_out: 'Checked out', maintenance: 'Maintenance' };
+
+function ago(iso) {
+  if (!iso) return 'never';
+  const s = Math.max(0, (Date.now() - new Date(iso)) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  const d = Math.floor(s / 86400);
+  return d < 30 ? `${d} d ago` : new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+}
+function when(iso) {
+  const d = new Date(iso), now = new Date();
+  const t = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (d >= day) return `Today ${t}`;
+  if (d >= new Date(day - 86400000)) return `Yesterday ${t}`;
+  return `${d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} ${t}`;
+}
+function duration(iso) {
+  const m = Math.max(0, Math.floor((Date.now() - new Date(iso)) / 60000));
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return `${h} h ${m % 60} min`;
+  return `${Math.floor(h / 24)} days`;
+}
+function whereText(d) {
+  if (d.office) return { text: d.office.name, sub: null };
+  if (!d.tracked) return { text: d.lastOffice ? d.lastOffice.name : 'No office set', sub: 'set by hand' };
+  if (d.lastOffice) return { text: 'Away from office', sub: `last in ${d.lastOffice.name}` };
+  return { text: 'Unknown', sub: null };
+}
+// The office a device counts toward in the stats: where it is now, else where it was last.
+const homeOffice = (d) => (d.office || d.lastOffice || {}).id || '';
+
+let toastTimer;
+function toast(text, tone = 'ok') {
+  const t = $('toast');
+  t.textContent = text; t.className = `toast ${tone}`; t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 3600);
+}
+
+async function api(path, { method = 'GET', body } = {}) {
+  const res = await fetch(`/api/admin${path}`, {
+    method,
+    headers: { 'X-Dashboard-Key': S.key, 'X-Dashboard-User': S.user, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  let json = null;
+  try { json = await res.json(); } catch { /* not JSON */ }
+  if (res.status === 401) { signOut('Wrong password, or it was changed on the server.'); throw new Error('Signed out'); }
+  if (!res.ok) throw new Error(json?.error || `Server error (${res.status})`);
+  return json;
+}
+
+// Run an action, show the result, refresh. Buttons are disabled while it runs.
+async function act(btn, fn, okText) {
+  if (btn) btn.disabled = true;
+  try { await fn(); if (okText) toast(okText); await refresh(); }
+  catch (e) { if (e.message !== 'Signed out') toast(e.message, 'error'); }
+  finally { if (btn) btn.disabled = false; }
+}
+
+function confirmBox(title, text, okLabel) {
+  $('confirm-title').textContent = title; $('confirm-text').textContent = text; $('confirm-ok').textContent = okLabel;
+  const dlg = $('confirm');
+  dlg.returnValue = '';
+  dlg.showModal();
+  return new Promise((resolve) => dlg.addEventListener('close', () => resolve(dlg.returnValue === 'ok'), { once: true }));
+}
+
+// ---------- sign in ----------
+function showGate(msg = '') {
+  $('app').hidden = true; $('gate').hidden = false;
+  $('gate-err').textContent = msg;
+  const f = $('gate-form');
+  f.user.value = S.user;
+  (S.user ? f.key : f.user).focus();
+}
+function signOut(msg) {
+  S.key = ''; S.data = null;
+  sessionStorage.removeItem('dt-key'); localStorage.removeItem('dt-key');
+  closePanel();
+  showGate(msg);
+}
+$('gate-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  S.user = f.user.value.trim(); S.key = f.key.value;
+  localStorage.setItem('dt-user', S.user);
+  try {
+    const res = await fetch('/api/admin/snapshot', { headers: { 'X-Dashboard-Key': S.key, 'X-Dashboard-User': S.user } });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) { $('gate-err').textContent = json.error || `Server error (${res.status})`; return; }
+    sessionStorage.setItem('dt-key', S.key);
+    f.key.value = '';
+    start(json);
+  } catch { $('gate-err').textContent = 'Can\u2019t reach the server.'; }
+});
+$('sign-out').addEventListener('click', () => signOut(''));
+
+// ---------- data ----------
+let pollTimer;
+async function refresh() {
+  try {
+    const next = await api('/snapshot');
+    setOnline(true);
+    // Re-draw only when something changed (or once a minute, for the "5 min ago" times),
+    // so rows don't get replaced under the user's mouse and focus isn't lost.
+    const sig = JSON.stringify({ ...next, serverTime: null });
+    if (sig === S.sig && Date.now() - S.drawnAt < 60000) return;
+    S.data = next; S.sig = sig;
+    render();
+  } catch (e) {
+    if (e.message !== 'Signed out') setOnline(false);
+  }
+}
+function setOnline(on) {
+  S.online = on;
+  $('live').classList.toggle('off', !on);
+  $('live').querySelector('span').textContent = on ? 'Live' : 'Offline \u2014 retrying';
+}
+function start(snapshot) {
+  S.data = snapshot; S.sig = JSON.stringify({ ...snapshot, serverTime: null });
+  $('gate').hidden = true; $('app').hidden = false;
+  $('who').textContent = S.user;
+  render();
+  clearInterval(pollTimer);
+  pollTimer = setInterval(() => { if (!document.hidden && S.key) refresh(); }, 5000);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.key) refresh(); });
+
+// ---------- navigation ----------
+function renderNav() {
+  const counts = { devices: S.data.devices.length, developers: S.data.developers.filter((u) => u.active).length, activity: null };
+  const html = (mobile) => Object.entries(VIEWS).map(([id, v]) => `
+    <button type="button" data-view="${id}" class="${S.view === id ? 'active' : ''}" ${S.view === id ? 'aria-current="page"' : ''}>
+      ${mobile ? '' : `<svg><use href="#${v.icon}"/></svg>`}<span>${v.label}</span>
+      ${!mobile && counts[id] != null ? `<span class="count">${counts[id]}</span>` : ''}
+    </button>`).join('');
+  $('nav').innerHTML = html(false);
+  $('mobile-nav').innerHTML = html(true);
+  const v = VIEWS[S.view];
+  $('crumb').textContent = v.label; $('title').textContent = v.title; $('subtitle').textContent = v.sub;
+  $('top-action').hidden = !v.action;
+  $('top-action').innerHTML = v.action ? `<svg><use href="#i-plus"/></svg>${esc(v.action)}` : '';
+  for (const id of Object.keys(VIEWS)) $(`view-${id}`).hidden = id !== S.view;
+  const chat = { mattermost: 'Connected to Mattermost', slack: 'Connected to Slack', none: 'No chat connected' }[S.data.chat] || '';
+  $('chat-line').textContent = chat;
+}
+for (const navId of ['nav', 'mobile-nav']) {
+  $(navId).addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-view]');
+    if (!b) return;
+    S.view = b.dataset.view; history.replaceState(null, '', `#${S.view}`);
+    render();
+  });
+}
+window.addEventListener('hashchange', () => {
+  const v = location.hash.slice(1);
+  if (VIEWS[v] && v !== S.view) { S.view = v; render(); }
+});
+$('top-action').addEventListener('click', () => (S.view === 'devices' ? openAddDevice() : openAddDev()));
+
+function seg(el, key, options) {
+  el.innerHTML = options.map(([v, label]) => `<button type="button" data-v="${esc(v)}" class="${S.f[key] === v ? 'on' : ''}" aria-pressed="${S.f[key] === v}">${esc(label)}</button>`).join('');
+  el.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; S.f[key] = b.dataset.v; render(); };
+}
+
+// ---------- devices view ----------
+function filteredDevices() {
+  const q = S.f.q.trim().toLowerCase();
+  return S.data.devices.filter((d) => {
+    if (S.f.office === '_away' ? d.office : S.f.office && homeOffice(d) !== S.f.office) return false;
+    if (S.f.status === '_stale' ? !d.stale : S.f.status && d.status !== S.f.status) return false;
+    if (S.f.platform && d.platform !== S.f.platform) return false;
+    if (!q) return true;
+    return [`#${d.id}`, d.name, d.model, d.manufacturer, d.assetTag, d.notes, d.holder?.name, d.osVersion]
+      .some((v) => v && String(v).toLowerCase().includes(q));
+  });
+}
+
+function renderDevices() {
+  const ds = S.data.devices;
+  const avail = ds.filter((d) => d.status === 'available');
+  const stale = ds.filter((d) => d.stale);
+  const officeStats = S.data.offices.map((o) => {
+    const here = ds.filter((d) => homeOffice(d) === o.id);
+    return `<div class="stat"><button type="button" data-office="${esc(o.id)}"><div class="k">${esc(o.name)}</div>
+      <div class="v">${here.filter((d) => d.status === 'available').length}<small> / ${here.length}</small></div><div class="s">free here</div></button></div>`;
+  }).join('');
+  $('stats').innerHTML = `
+    <div class="stat"><div class="k">All devices</div><div class="v">${ds.length}</div>
+      <div class="s">${ds.filter((d) => d.platform === 'android').length} Android \u00b7 ${ds.filter((d) => d.platform === 'ios').length} iOS</div></div>
+    <div class="stat"><button type="button" data-status="available"><div class="k">Available now</div><div class="v" style="color:var(--ok)">${avail.length}</div>
+      <div class="s">${ds.filter((d) => d.status === 'checked_out').length} checked out</div></button></div>
+    ${officeStats}
+    <div class="stat"><button type="button" data-status="_stale"><div class="k">Not seen ${S.data.rules.missingDays}+ days</div>
+      <div class="v" style="color:${stale.length ? 'var(--bad)' : 'inherit'}">${stale.length}</div>
+      <div class="s">${ds.filter((d) => d.status === 'maintenance').length} in maintenance</div></button></div>`;
+  $('stats').onclick = (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.office) S.f.office = S.f.office === b.dataset.office ? '' : b.dataset.office;
+    if (b.dataset.status) S.f.status = S.f.status === b.dataset.status ? '' : b.dataset.status;
+    render();
+  };
+
+  seg($('f-office'), 'office', [['', 'All'], ...S.data.offices.map((o) => [o.id, o.name]), ['_away', 'Away']]);
+  seg($('f-status'), 'status', [['', 'All status'], ['available', 'Available'], ['checked_out', 'Checked out'], ['maintenance', 'Maintenance'], ['_stale', 'Not seen']]);
+  $('f-platform').value = S.f.platform;
+
+  const list = filteredDevices();
+  if (!ds.length) {
+    $('device-rows').innerHTML = `<tr><td colspan="9" class="empty"><b>No devices yet</b>
+      Install the app on a phone and enroll it, or use \u201cAdd device\u201d for a phone without the app.</td></tr>`;
+  } else if (!list.length) {
+    $('device-rows').innerHTML = `<tr><td colspan="9" class="empty"><b>No devices match</b>Try clearing the search or filters.</td></tr>`;
+  } else {
+    $('device-rows').innerHTML = list.map((d) => {
+      const loc = whereText(d);
+      const tags = [d.stale && '<span class="tag bad">not seen</span>', !d.tracked && '<span class="tag">no app</span>'].filter(Boolean).join(' ');
+      const batt = d.battery == null ? '<span class="t-muted">\u2014</span>'
+        : `<span class="batt ${d.battery <= 15 && !d.charging ? 'low' : ''}">${d.battery}%${d.charging ? ' \u26a1' : ''}</span>`;
+      return `<tr class="click" data-id="${d.id}" tabindex="0">
+        <td class="t-id">#${d.id}${d.assetTag ? `<div class="t-muted">${esc(d.assetTag)}</div>` : ''}</td>
+        <td><div class="t-name">${esc(d.name)} ${tags}</div><div class="t-sub">${esc([d.model && d.model !== d.name ? d.model : '', d.notes].filter(Boolean).join(' \u00b7 '))}</div></td>
+        <td class="t-muted">${osName(d.platform)}${d.osVersion ? ' ' + esc(d.osVersion) : ''}</td>
+        <td class="nowrap">${esc(loc.text)}${loc.sub ? `<div class="t-muted">${esc(loc.sub)}</div>` : ''}</td>
+        <td><span class="status st-${d.status}"><i></i>${STATUS_LABEL[d.status]}</span></td>
+        <td class="nowrap">${d.holder ? `${esc(d.holder.name)}<div class="t-muted">for ${duration(d.holder.since)}</div>` : '<span class="t-muted">\u2014</span>'}</td>
+        <td>${batt}</td>
+        <td class="t-muted" title="${d.lastSeen ? esc(new Date(d.lastSeen).toLocaleString()) : ''}">${d.tracked ? ago(d.lastSeen) : '\u2014'}</td>
+        <td class="t-right"><button class="btn ghost" type="button" tabindex="-1">${d.status === 'available' ? 'Assign' : 'Manage'}</button></td>
+      </tr>`;
+    }).join('');
+  }
+  $('device-count').textContent = `Showing ${list.length} of ${plural(ds.length, 'device')}`;
+}
+$('q').addEventListener('input', (e) => { S.f.q = e.target.value; renderDevices(); });
+$('f-platform').addEventListener('change', (e) => { S.f.platform = e.target.value; renderDevices(); });
+$('device-rows').addEventListener('click', (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) openPanel(Number(tr.dataset.id)); });
+$('device-rows').addEventListener('keydown', (e) => {
+  const tr = e.target.closest('tr[data-id]');
+  if (tr && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openPanel(Number(tr.dataset.id)); }
+});
+
+$('export').addEventListener('click', () => {
+  const rows = [['ID', 'Asset tag', 'Name', 'Platform', 'OS version', 'Model', 'Status', 'Holder', 'Holding since', 'Office', 'Battery', 'Last seen', 'Notes']];
+  for (const d of filteredDevices()) {
+    rows.push([d.id, d.assetTag, d.name, osName(d.platform), d.osVersion, d.model, STATUS_LABEL[d.status], d.holder?.name,
+      d.holder?.since, whereText(d).text, d.battery, d.lastSeen, d.notes]);
+  }
+  const csv = rows.map((r) => r.map((v) => {
+    let s = String(v ?? '');
+    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; // keep spreadsheets from running formulas
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  }).join(',')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' }));
+  a.download = `devices-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click(); URL.revokeObjectURL(a.href);
+});
+
+// ---------- device panel ----------
+let lastFocus = null;
+function openPanel(id) {
+  lastFocus = document.activeElement;
+  S.openDevice = id;
+  renderPanel(true);
+  $('scrim').hidden = false; $('panel').hidden = false;
+  $('p-close').focus();
+}
+function closePanel() {
+  if (S.openDevice == null) return;
+  S.openDevice = null;
+  $('scrim').hidden = true; $('panel').hidden = true;
+  if (lastFocus && document.contains(lastFocus)) lastFocus.focus();
+}
+$('p-close').addEventListener('click', closePanel);
+$('p-done').addEventListener('click', closePanel);
+$('scrim').addEventListener('click', closePanel);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !document.querySelector('dialog[open]')) closePanel(); });
+
+function devOptions(exceptId) {
+  return S.data.developers.filter((u) => u.active && u.id !== exceptId)
+    .map((u) => `<option value="${esc(u.id)}">${esc(u.name)}</option>`).join('');
+}
+
+// The panel is re-rendered on every refresh, but only parts the user isn't typing in.
+function renderPanel(full = false) {
+  if (S.openDevice == null) return;
+  const d = S.data.devices.find((x) => x.id === S.openDevice);
+  if (!d) { toast('That device was removed.', 'error'); closePanel(); return; }
+  $('p-title').textContent = d.name;
+  $('p-sub').textContent = `#${d.id}${d.assetTag ? ' \u00b7 ' + d.assetTag : ''} \u00b7 ${osName(d.platform)}${d.osVersion ? ' ' + d.osVersion : ''}${d.tracked ? '' : ' \u00b7 no app'}`;
+
+  const editing = !full && $('p-body').contains(document.activeElement) && document.activeElement.matches('input, textarea, select');
+  const loc = whereText(d);
+  const history = S.data.events.filter((e) => e.device_id === d.id).slice(0, 12);
+
+  const holderHtml = d.status === 'maintenance'
+    ? `<div class="holder-box"><div><span class="status st-maintenance"><i></i>In maintenance</span></div>
+        <div class="t-muted">Nobody can check it out until it is back in service.</div>
+        <div><button class="btn" type="button" data-act="unmaint">Back in service</button></div></div>`
+    : d.holder
+      ? `<div class="holder-box"><div><span class="status st-checked_out"><i></i>Checked out</span></div>
+          <div class="big">${esc(d.holder.name)}</div>
+          <div class="t-muted">since ${esc(when(d.holder.since))} (${duration(d.holder.since)})</div>
+          <div class="inline"><button class="btn primary" type="button" data-act="return">Mark returned</button></div>
+          <label class="f">Give it to someone else
+            <div class="inline"><select class="input" id="p-assign"><option value="">Choose developer\u2026</option>${devOptions(d.holder.id)}</select>
+            <button class="btn" type="button" data-act="assign">Reassign</button></div></label></div>`
+      : `<div class="holder-box"><div><span class="status st-available"><i></i>Available</span></div>
+          <label class="f">Assign to
+            <div class="inline"><select class="input" id="p-assign"><option value="">Choose developer\u2026</option>${devOptions(null)}</select>
+            <button class="btn primary" type="button" data-act="assign">Assign</button></div></label></div>`;
+
+  const facts = `<dl class="facts">
+      <dt>Location</dt><dd>${esc(loc.text)}${loc.sub ? ` <span class="t-muted">(${esc(loc.sub)})</span>` : ''}</dd>
+      ${d.tracked ? `<dt>Last seen</dt><dd>${d.lastSeen ? esc(when(d.lastSeen)) : 'never'}${d.stale ? ' <span class="tag bad">not seen</span>' : ''}</dd>
+      <dt>Last unlock</dt><dd>${d.lastUnlock ? esc(when(d.lastUnlock)) : '\u2014'}</dd>
+      <dt>Battery</dt><dd>${d.battery == null ? '\u2014' : `${d.battery}%${d.charging ? ' (charging)' : ''}`}</dd>` : ''}
+      <dt>Model</dt><dd>${esc([d.manufacturer, d.model].filter(Boolean).join(' ') || '\u2014')}</dd>
+      <dt>Added</dt><dd>${esc(when(d.createdAt))}</dd>
+    </dl>`;
+
+  const historyHtml = history.length
+    ? `<ul class="timeline">${history.map((e) => `<li><span class="when">${esc(when(e.at))}</span><span>${eventText(e)}</span></li>`).join('')}</ul>`
+    : '<div class="t-muted">Nothing yet.</div>';
+
+  const officeField = d.tracked ? '' : `<label class="f">Office <select class="input" name="office">
+      <option value="">No office</option>${S.data.offices.map((o) => `<option value="${esc(o.id)}" ${(d.lastOffice?.id === o.id) ? 'selected' : ''}>${esc(o.name)}</option>`).join('')}</select></label>`;
+
+  const editHtml = `<form id="p-edit" style="display:grid;gap:12px">
+      <label class="f">Name <input class="input" name="name" maxlength="120" required value="${esc(d.name)}"></label>
+      <div class="row2">
+        <label class="f">Asset tag <input class="input" name="assetTag" maxlength="40" value="${esc(d.assetTag || '')}" placeholder="MOB-001"></label>
+        <label class="f">OS version <input class="input" name="osVersion" maxlength="40" value="${esc(d.osVersion || '')}"></label>
+      </div>
+      ${officeField}
+      <label class="f">Notes <textarea class="input" name="notes" rows="2" maxlength="500">${esc(d.notes || '')}</textarea></label>
+      <div class="inline" style="justify-content:space-between">
+        <button class="btn" type="button" data-act="${d.status === 'maintenance' ? 'unmaint' : 'maint'}">${d.status === 'maintenance' ? 'Back in service' : 'Move to maintenance'}</button>
+        <button class="btn primary" type="submit">Save changes</button>
+      </div></form>`;
+
+  if (full || !editing) {
+    $('p-body').innerHTML = `
+      <div>${holderHtml}</div>
+      <div><h3 class="section-title">Details</h3>${facts}</div>
+      <div><h3 class="section-title">Edit</h3>${editHtml}</div>
+      <div><h3 class="section-title">Recent history</h3>${historyHtml}</div>`;
+  }
+}
+
+$('p-body').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-act]');
+  if (!b || S.openDevice == null) return;
+  const id = S.openDevice;
+  const d = S.data.devices.find((x) => x.id === id);
+  const act_ = b.dataset.act;
+  if (act_ === 'assign') {
+    const userId = $('p-assign').value;
+    if (!userId) { toast('Choose a developer first.', 'error'); $('p-assign').focus(); return; }
+    const name = $('p-assign').selectedOptions[0].textContent;
+    await act(b, () => api(`/devices/${id}/checkout`, { method: 'POST', body: { userId } }), `${d.name} assigned to ${name}.`);
+  } else if (act_ === 'return') {
+    await act(b, () => api(`/devices/${id}/return`, { method: 'POST' }), `${d.name} marked as returned.`);
+  } else if (act_ === 'maint') {
+    const ok = await confirmBox('Move to maintenance?', d.holder
+      ? `${d.name} will be marked as returned from ${d.holder.name}, and nobody can check it out until it is back in service.`
+      : `Nobody can check out ${d.name} until it is back in service.`, 'Move to maintenance');
+    if (ok) await act(b, () => api(`/devices/${id}`, { method: 'PATCH', body: { maintenance: true } }), `${d.name} is in maintenance.`);
+  } else if (act_ === 'unmaint') {
+    await act(b, () => api(`/devices/${id}`, { method: 'PATCH', body: { maintenance: false } }), `${d.name} is back in service.`);
+  }
+  renderPanel(true);
+});
+$('p-body').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target, id = S.openDevice;
+  const el = f.elements;
+  const body = { name: el.name.value, assetTag: el.assetTag.value, osVersion: el.osVersion.value, notes: el.notes.value };
+  if (el.office) body.office = el.office.value;
+  await act(f.querySelector('[type=submit]'), () => api(`/devices/${id}`, { method: 'PATCH', body }), 'Changes saved.');
+  renderPanel(true);
+});
+$('p-delete').addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  const d = S.data.devices.find((x) => x.id === S.openDevice);
+  if (!d) return;
+  const ok = await confirmBox(`Remove ${d.name}?`,
+    `It disappears from the list${d.holder ? ` (it is checked out to ${d.holder.name})` : ''}. Its past activity stays in the log. ${d.tracked ? 'If the app is still installed, the phone must enroll again to come back.' : ''}`,
+    'Remove device');
+  if (!ok) return;
+  closePanel(); // before the refresh, so the panel doesn't report the device as "removed by someone"
+  await act(btn, () => api(`/devices/${d.id}`, { method: 'DELETE' }), `${d.name} removed.`);
+});
+
+// ---------- add device ----------
+function openAddDevice() {
+  const f = $('add-device-form');
+  f.reset(); $('add-device-err').textContent = '';
+  $('add-office').innerHTML = `<option value="">No office</option>${S.data.offices.map((o) => `<option value="${esc(o.id)}">${esc(o.name)}</option>`).join('')}`;
+  $('add-device').showModal();
+}
+$('add-device-form').addEventListener('submit', async (e) => {
+  if (e.submitter?.value !== 'ok') return;
+  e.preventDefault();
+  const f = e.target;
+  const body = Object.fromEntries(new FormData(f));
+  try {
+    const { device } = await api('/devices', { method: 'POST', body });
+    $('add-device').close();
+    toast(`${device.name} added.`);
+    await refresh();
+  } catch (err) { $('add-device-err').textContent = err.message; }
+});
+
+// ---------- developers view ----------
+function renderDevelopers() {
+  seg($('f-active'), 'active', [['active', 'Active'], ['inactive', 'Inactive'], ['', 'All']]);
+  const q = S.f.dq.trim().toLowerCase();
+  const all = S.data.developers;
+  const list = all.filter((u) => (S.f.active === 'active' ? u.active : S.f.active === 'inactive' ? !u.active : true)
+    && (!q || u.name.toLowerCase().includes(q) || (u.handle || '').toLowerCase().includes(q)));
+  const holding = (u) => S.data.devices.filter((d) => d.holder?.id === u.id);
+  const synced = S.data.chat !== 'none';
+  $('dev-rows').innerHTML = list.length ? list.map((u) => {
+    const held = holding(u);
+    return `<tr data-id="${esc(u.id)}">
+      <td><div class="t-name">${esc(u.name)}</div>${u.handle ? `<div class="t-muted">@${esc(u.handle)}</div>` : ''}</td>
+      <td>${u.source === 'chat' ? `<span class="tag">${esc(S.data.chat === 'slack' ? 'Slack' : 'Mattermost')}</span>` : '<span class="tag">Added here</span>'}</td>
+      <td>${held.length ? held.map((d) => `<div>${esc(d.name)}</div>`).join('') : '<span class="t-muted">\u2014</span>'}</td>
+      <td class="t-muted">${u.last_checkout ? esc(ago(u.last_checkout)) : 'never'}</td>
+      <td>${u.active ? '<span class="tag ok">Active</span>' : '<span class="tag">Inactive</span>'}</td>
+      <td class="t-right nowrap">
+        ${u.source === 'manual' ? '<button class="btn ghost" type="button" data-act="rename">Rename</button>' : ''}
+        ${u.source === 'manual' || !synced
+          ? `<button class="btn ghost" type="button" data-act="${u.active ? 'deactivate' : 'activate'}">${u.active ? 'Deactivate' : 'Reactivate'}</button>`
+          : '<span class="t-muted">managed in chat</span>'}
+      </td></tr>`;
+  }).join('') : `<tr><td colspan="6" class="empty"><b>${all.length ? 'No developers match' : 'No developers yet'}</b>${all.length ? '' : 'Add the people who borrow phones. Their names appear on every phone\u2019s check-in screen.'}</td></tr>`;
+  $('dev-count').textContent = `${plural(all.filter((u) => u.active).length, 'active developer')} \u00b7 ${all.filter((u) => !u.active).length} inactive`;
+  $('dev-note').textContent = synced ? 'Chat members sync automatically every 30 min' : 'Inactive developers keep their history';
+}
+$('dq').addEventListener('input', (e) => { S.f.dq = e.target.value; renderDevelopers(); });
+$('dev-rows').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-act]');
+  if (!b) return;
+  const u = S.data.developers.find((x) => x.id === b.closest('tr').dataset.id);
+  if (!u) return;
+  if (b.dataset.act === 'rename') {
+    const name = prompt(`New name for ${u.name}`, u.name);
+    if (name && name.trim() && name.trim() !== u.name) {
+      await act(b, () => api(`/developers/${encodeURIComponent(u.id)}`, { method: 'PATCH', body: { name: name.trim() } }), 'Renamed.');
+    }
+  } else if (b.dataset.act === 'deactivate') {
+    const held = S.data.devices.filter((d) => d.holder?.id === u.id);
+    const ok = await confirmBox(`Deactivate ${u.name}?`,
+      `They disappear from the phones\u2019 check-in screen.${held.length ? ` ${plural(held.length, 'device')} under their name will be marked as returned.` : ''} Their history is kept.`, 'Deactivate');
+    if (ok) await act(b, () => api(`/developers/${encodeURIComponent(u.id)}`, { method: 'PATCH', body: { active: false } }), `${u.name} deactivated.`);
+  } else if (b.dataset.act === 'activate') {
+    await act(b, () => api(`/developers/${encodeURIComponent(u.id)}`, { method: 'PATCH', body: { active: true } }), `${u.name} reactivated.`);
+  }
+});
+function openAddDev() {
+  const f = $('add-dev-form');
+  f.reset(); $('add-dev-err').textContent = '';
+  $('add-dev-note').textContent = S.data.chat === 'none'
+    ? 'They appear on the phones\u2019 \u201cWho\u2019s using this phone?\u201d screen within a minute.'
+    : `People in your ${S.data.chat === 'slack' ? 'Slack' : 'Mattermost'} channel are added automatically. Add someone here only if they don\u2019t use chat.`;
+  $('add-dev').showModal();
+}
+$('add-dev-form').addEventListener('submit', async (e) => {
+  if (e.submitter?.value !== 'ok') return;
+  e.preventDefault();
+  try {
+    const { developer } = await api('/developers', { method: 'POST', body: { name: e.target.elements.name.value } });
+    $('add-dev').close();
+    toast(`${developer.name} added.`);
+    await refresh();
+  } catch (err) { $('add-dev-err').textContent = err.message; }
+});
+
+// ---------- activity view ----------
+const ACTIONS = {
+  checkout: ['Checked out', 'ok'], return: ['Returned', ''], auto_return: ['Auto-returned', 'warn'], moved: ['Moved', ''],
+  enrolled: ['Enrolled', ''], added: ['Added', ''], edited: ['Edited', ''], removed: ['Removed', 'bad'], developer: ['Developer', ''],
+};
+function eventText(e) {
+  const [label] = ACTIONS[e.action] || [e.action];
+  const who = e.user_name ? ` <b>${esc(e.user_name)}</b>` : '';
+  const by = e.actor ? ` <span class="t-muted">by ${esc(e.actor)}</span>` : '';
+  if (e.action === 'checkout') return `${label} to${who}${by}`;
+  if (e.action === 'return' || e.action === 'auto_return') return `${label} from${who}${by}`;
+  if (e.action === 'moved') return `Moved: ${esc(e.detail || '')}`;
+  return `${label}${e.detail ? `: ${esc(e.detail)}` : ''}${by}`;
+}
+function renderActivity() {
+  seg($('f-action'), 'action', [['', 'All'], ['checkout', 'Check-outs'], ['return', 'Returns'], ['moved', 'Moves'], ['admin', 'Changes']]);
+  const q = S.f.aq.trim().toLowerCase();
+  const list = S.data.events.filter((e) => {
+    if (S.f.action === 'return' && !['return', 'auto_return'].includes(e.action)) return false;
+    if (S.f.action === 'admin' && !['enrolled', 'added', 'edited', 'removed', 'developer'].includes(e.action)) return false;
+    if (S.f.action && !['return', 'admin'].includes(S.f.action) && e.action !== S.f.action) return false;
+    return !q || [e.device_name, e.user_name, e.actor, e.detail].some((v) => v && v.toLowerCase().includes(q));
+  });
+  $('event-rows').innerHTML = list.length ? list.map((e) => {
+    const [label, tone] = ACTIONS[e.action] || [e.action, ''];
+    return `<tr>
+      <td class="t-muted" title="${esc(new Date(e.at).toLocaleString())}">${esc(when(e.at))}</td>
+      <td><span class="tag ${tone}">${esc(label)}</span></td>
+      <td class="nowrap">${e.device_name ? `${esc(e.device_name)}${e.device_id ? ` <span class="t-muted">#${e.device_id}</span>` : ''}` : '<span class="t-muted">\u2014</span>'}</td>
+      <td class="nowrap">${e.user_name ? esc(e.user_name) : '<span class="t-muted">\u2014</span>'}</td>
+      <td class="t-muted">${esc(e.actor || '')}</td>
+      <td class="t-sub" style="max-width:360px" title="${esc(e.detail || '')}">${esc(e.detail || '')}</td></tr>`;
+  }).join('') : `<tr><td colspan="6" class="empty"><b>${S.data.events.length ? 'Nothing matches' : 'No activity yet'}</b>${S.data.events.length ? '' : 'Check-outs, returns and changes appear here.'}</td></tr>`;
+  $('event-count').textContent = `Showing ${list.length} of ${plural(S.data.events.length, 'event')}`;
+}
+$('aq').addEventListener('input', (e) => { S.f.aq = e.target.value; renderActivity(); });
+
+// Cancel buttons are type="button", so Enter in a form submits it instead of cancelling.
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('dialog [data-close]');
+  if (b) b.closest('dialog').close('cancel');
+});
+
+// ---------- render ----------
+function render() {
+  if (!S.data) return;
+  S.drawnAt = Date.now();
+  renderNav();
+  if (S.view === 'devices') renderDevices();
+  if (S.view === 'developers') renderDevelopers();
+  if (S.view === 'activity') renderActivity();
+  renderPanel();
+}
+
+// ---------- boot ----------
+(async () => {
+  if (!S.key) return showGate();
+  try {
+    const res = await fetch('/api/admin/snapshot', { headers: { 'X-Dashboard-Key': S.key, 'X-Dashboard-User': S.user } });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) return signOut(res.status === 401 ? '' : json.error || '');
+    start(json);
+  } catch { showGate('Can\u2019t reach the server.'); }
+})();
+</script>
+</body>
+</html>

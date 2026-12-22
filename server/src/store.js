@@ -1,0 +1,251 @@
+// Data access. Every function here is a thin wrapper over SQL; business rules live in service.js.
+import crypto from 'node:crypto';
+
+export const hashToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
+
+const DEVICE_SELECT = `
+  select d.id, d.name, d.platform, d.model, d.manufacturer, d.os_version, d.office, d.last_office,
+         d.last_seen, d.last_ip, d.battery, d.charging, d.last_unlock_at, d.push_token, d.push_env,
+         d.last_push_at, d.missing_notified, d.created_at, d.asset_tag, d.notes, d.maintenance, d.tracked,
+         s.id as session_id, s.user_id as holder_id, u.name as holder_name, u.handle as holder_handle,
+         s.started_at as held_since, s.last_reminded_at
+    from devices d
+    left join sessions s on s.device_id = d.id and s.ended_at is null
+    left join users u on u.chat_id = s.user_id`;
+
+export function createStore(db) {
+  const one = async (sql, params) => (await db.query(sql, params))[0] ?? null;
+
+  const store = {
+    // ---------- devices ----------
+    async enrollDevice({ name, platform, model, manufacturer, osVersion, hardwareId }, now = new Date()) {
+      const token = crypto.randomBytes(32).toString('hex');
+      const tokenHash = hashToken(token);
+      let row = null;
+      if (hardwareId) {
+        // Same phone enrolling again (app reinstalled): keep its record and history, issue a new token.
+        row = await one(
+          `update devices set token_hash = $2, platform = $3, model = $4, manufacturer = $5, os_version = $6,
+                  last_seen = $7, missing_notified = false
+            where hardware_id = $1 returning id`,
+          [hardwareId, tokenHash, platform, model ?? null, manufacturer ?? null, osVersion ?? null, now],
+        );
+      }
+      if (!row) {
+        row = await one(
+          `insert into devices (name, platform, model, manufacturer, os_version, hardware_id, token_hash, last_seen)
+           values ($1, $2, $3, $4, $5, $6, $7, $8) returning id`,
+          [name, platform, model ?? null, manufacturer ?? null, osVersion ?? null, hardwareId || null, tokenHash, now],
+        );
+      }
+      return { device: await store.getDevice(row.id), token };
+    },
+
+    async deviceByToken(token) {
+      if (!token) return null;
+      return one(`${DEVICE_SELECT} where d.token_hash = $1`, [hashToken(token)]);
+    },
+
+    getDevice: (id) => one(`${DEVICE_SELECT} where d.id = $1`, [id]),
+
+    listDevices: () => db.query(`${DEVICE_SELECT} order by lower(d.name), d.id`),
+
+    /** Find devices by "#12", "12", or a piece of the name/model ("pixel 7", "iphone"). */
+    async findDevices(query) {
+      const q = String(query || '').trim();
+      if (!q) return [];
+      const idMatch = q.match(/^#?(\d+)$/);
+      if (idMatch) {
+        const d = await store.getDevice(Number(idMatch[1]));
+        if (d) return [d];
+      }
+      const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+      const all = await store.listDevices();
+      const matches = all.filter((d) => {
+        const hay = `${d.name} ${d.model ?? ''} ${d.manufacturer ?? ''} ${d.platform}`.toLowerCase();
+        return words.every((w) => hay.includes(w));
+      });
+      // An exact name match wins over partial matches ("Pixel 7" vs "Pixel 7 Pro").
+      const exact = matches.filter((d) => d.name.toLowerCase() === q.toLowerCase());
+      return exact.length === 1 ? exact : matches;
+    },
+
+    devicesHeldBy: (userId) => db.query(`${DEVICE_SELECT} where s.user_id = $1 order by lower(d.name)`, [userId]),
+
+    async touchDevice(id, { office, ip, battery, charging, unlock }, now = new Date()) {
+      await db.query(
+        `update devices
+            set last_seen = $2, last_ip = $3, office = $4, last_office = coalesce($4, last_office),
+                battery = coalesce($5, battery), charging = coalesce($6, charging),
+                last_unlock_at = case when $7 then $2 else last_unlock_at end,
+                missing_notified = false
+          where id = $1`,
+        [id, now, ip ?? null, office ?? null, Number.isInteger(battery) ? battery : null,
+          typeof charging === 'boolean' ? charging : null, unlock === true],
+      );
+    },
+
+    /** A device without the app (e.g. an iPhone you track by hand). It never reports, so it never goes "missing". */
+    async addManualDevice({ name, platform, model, manufacturer, osVersion, office, assetTag, notes }, now = new Date()) {
+      const row = await one(
+        `insert into devices (name, platform, model, manufacturer, os_version, token_hash, last_office, asset_tag, notes, tracked, created_at)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, false, $10) returning id`,
+        [name, platform, model || null, manufacturer || null, osVersion || null,
+          hashToken(crypto.randomBytes(32).toString('hex')), office || null, assetTag || null, notes || null, now],
+      );
+      return store.getDevice(row.id);
+    },
+
+    /** Dashboard edits. Only the given fields change. Office can only be set for devices without the app. */
+    async updateDevice(id, { name, assetTag, notes, maintenance, model, osVersion, office }) {
+      await db.query(
+        `update devices set
+            name        = coalesce($2, name),
+            asset_tag   = case when $3::boolean then $4 else asset_tag end,
+            notes       = case when $5::boolean then $6 else notes end,
+            maintenance = coalesce($7, maintenance),
+            model       = case when $8::boolean then $9 else model end,
+            os_version  = case when $10::boolean then $11 else os_version end,
+            last_office = case when $12::boolean and not tracked then $13 else last_office end
+          where id = $1`,
+        [id, name || null,
+          assetTag !== undefined, assetTag || null,
+          notes !== undefined, notes || null,
+          typeof maintenance === 'boolean' ? maintenance : null,
+          model !== undefined, model || null,
+          osVersion !== undefined, osVersion || null,
+          office !== undefined, office || null],
+      );
+      return store.getDevice(id);
+    },
+
+    renameDevice: (id, name) => db.query('update devices set name = $2 where id = $1', [id, name]),
+    deleteDevice: (id) => db.query('delete from devices where id = $1', [id]),
+    setPushToken: (id, token, env) =>
+      db.query('update devices set push_token = $2, push_env = $3 where id = $1', [id, token, env]),
+    markPushed: (id, now = new Date()) => db.query('update devices set last_push_at = $2 where id = $1', [id, now]),
+    markMissingNotified: (id) => db.query('update devices set missing_notified = true where id = $1', [id]),
+
+    // ---------- sessions ----------
+    async endSession(deviceId, reason, now = new Date()) {
+      return one(
+        `update sessions set ended_at = $2, end_reason = $3
+          where device_id = $1 and ended_at is null returning *`,
+        [deviceId, now, reason],
+      );
+    },
+
+    startSession: (deviceId, userId, office, now = new Date()) =>
+      one(
+        `insert into sessions (device_id, user_id, office, started_at) values ($1, $2, $3, $4) returning *`,
+        [deviceId, userId, office ?? null, now],
+      ),
+
+    markReminded: (sessionId, now = new Date()) =>
+      db.query('update sessions set last_reminded_at = $2 where id = $1', [sessionId, now]),
+
+    // ---------- users (developers, synced from Slack / Mattermost) ----------
+    async upsertUser({ id, name, handle }, now = new Date()) {
+      await db.query(
+        `insert into users (chat_id, name, handle, active, updated_at) values ($1, $2, $3, true, $4)
+         on conflict (chat_id) do update set name = excluded.name, handle = excluded.handle, updated_at = excluded.updated_at`,
+        [id, name, handle ?? null, now],
+      );
+    },
+
+    /** Replace the developer list: upsert these, mark everyone else inactive (history is kept). */
+    async replaceUsers(users, now = new Date()) {
+      for (const u of users) {
+        await db.query(
+          `insert into users (chat_id, name, handle, active, updated_at) values ($1, $2, $3, true, $4)
+           on conflict (chat_id) do update set name = excluded.name, handle = excluded.handle, active = true,
+               updated_at = excluded.updated_at`,
+          [u.id, u.name, u.handle ?? null, now],
+        );
+      }
+      const ids = users.map((u) => u.id);
+      await db.query(`update users set active = false where source = 'chat' and not (chat_id = any($1::text[]))`, [ids]);
+    },
+
+    /** Developers added by hand (dashboard or DEVELOPERS). Existing ones are left as they are. */
+    async addManualUser(name, now = new Date()) {
+      const base = `dev-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x'}`;
+      for (let i = 1; ; i++) {
+        const id = i === 1 ? base : `${base}-${i}`;
+        const row = await one(
+          `insert into users (chat_id, name, active, source, updated_at) values ($1, $2, true, 'manual', $3)
+           on conflict (chat_id) do nothing returning chat_id as id`, [id, name, now]);
+        if (row) return store.getUser(row.id);
+      }
+    },
+    seedManualUsers: async (users, now = new Date()) => {
+      for (const u of users) {
+        await db.query(
+          `insert into users (chat_id, name, active, source, updated_at) values ($1, $2, true, 'manual', $3)
+           on conflict (chat_id) do nothing`, [u.id, u.name, now]);
+      }
+    },
+    updateUser: (id, { name, active }) =>
+      db.query(
+        `update users set name = coalesce($2, name), active = coalesce($3, active), updated_at = now() where chat_id = $1`,
+        [id, name || null, typeof active === 'boolean' ? active : null]),
+    listAllUsers: () =>
+      db.query(`select u.chat_id as id, u.name, u.handle, u.active, u.source,
+                       (select count(*)::int from sessions s where s.user_id = u.chat_id and s.ended_at is null) as holding,
+                       (select max(s.started_at) from sessions s where s.user_id = u.chat_id) as last_checkout
+                  from users u order by u.active desc, lower(u.name)`),
+
+    // ---------- activity log ----------
+    logEvent: ({ action, device = null, userName = null, actor = null, detail = null }, now = new Date()) =>
+      db.query(
+        `insert into events (at, action, device_id, device_name, user_name, actor, detail) values ($1, $2, $3, $4, $5, $6, $7)`,
+        [now, action, device?.id ?? null, device?.name ?? null, userName, actor, detail]),
+    listEvents: ({ limit = 200, deviceId = null } = {}) =>
+      db.query(
+        `select id, at, action, device_id, device_name, user_name, actor, detail from events
+          where ($2::int is null or device_id = $2) order by at desc, id desc limit $1`,
+        [Math.min(Math.max(limit, 1), 1000), deviceId]),
+
+    getUser: (id) => one('select chat_id as id, name, handle, active from users where chat_id = $1', [id]),
+    listActiveUsers: () =>
+      db.query('select chat_id as id, name from users where active order by lower(name)'),
+
+    // ---------- key/value ----------
+    getKv: async (key) => (await one('select value from kv where key = $1', [key]))?.value ?? null,
+    setKv: (key, value) =>
+      db.query('insert into kv (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value', [key, value]),
+
+    // ---------- queries for the background rules ----------
+    autoReturnCandidates: (now, hours) =>
+      db.query(
+        `select d.id from devices d
+           join sessions s on s.device_id = d.id and s.ended_at is null
+          where d.platform = 'android'
+            and d.charging is true
+            and d.office is not null
+            and d.last_seen > $1::timestamptz - interval '30 minutes'
+            and greatest(coalesce(d.last_unlock_at, s.started_at), s.started_at)
+                < $1::timestamptz - ($2::float8 * interval '1 hour')`,
+        [now, hours],
+      ),
+
+    reminderCandidates: (now, hours) =>
+      db.query(
+        `select d.id from devices d
+           join sessions s on s.device_id = d.id and s.ended_at is null
+          where s.started_at < $1::timestamptz - ($2::float8 * interval '1 hour')
+            and (s.last_reminded_at is null or s.last_reminded_at < $1::timestamptz - interval '24 hours')`,
+        [now, hours],
+      ),
+
+    missingCandidates: (now, days) =>
+      db.query(
+        `select id from devices
+          where missing_notified = false
+            and tracked
+            and (last_seen is null or last_seen < $1::timestamptz - ($2::float8 * interval '1 day'))`,
+        [now, days],
+      ),
+  };
+  return store;
+}

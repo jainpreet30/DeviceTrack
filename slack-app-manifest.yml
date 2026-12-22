@@ -1,0 +1,40 @@
+# Slack → api.slack.com/apps → Create New App → From a manifest → paste this.
+# Replace YOUR-SERVER with your server's public address (3 places).
+display_information:
+  name: DeviceTrack
+  description: Who has which test phone, and in which office
+  background_color: "#1f6feb"
+features:
+  app_home:
+    home_tab_enabled: true
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: true
+  bot_user:
+    display_name: DeviceTrack
+    always_online: true
+  slash_commands:
+    - command: /device
+      url: https://YOUR-SERVER/slack/events
+      description: Find, take or return a test device
+      usage_hint: "[list | pixel 7 | take pixel 7 | return | mine | request pixel 7 | help]"
+      should_escape: false
+oauth_config:
+  scopes:
+    bot:
+      - commands
+      - chat:write
+      - im:write
+      - users:read
+      - channels:read
+      - groups:read
+settings:
+  event_subscriptions:
+    request_url: https://YOUR-SERVER/slack/events
+    bot_events:
+      - app_home_opened
+  interactivity:
+    is_enabled: true
+    request_url: https://YOUR-SERVER/slack/events
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false

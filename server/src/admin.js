@@ -1,0 +1,193 @@
+// API for the web dashboard (public/index.html). Protected by DASHBOARD_PASSWORD,
+// sent by the page as the X-Dashboard-Key header.
+import crypto from 'node:crypto';
+import express from 'express';
+import { officeName } from './offices.js';
+import { isStale } from './format.js';
+import { UserError } from './service.js';
+
+const PLATFORMS = new Set(['android', 'ios']);
+const str = (v, max = 120) => (typeof v === 'string' ? v.trim().slice(0, max) : undefined);
+
+function safeEqual(a, b) {
+  const x = crypto.createHash('sha256').update(String(a)).digest();
+  const y = crypto.createHash('sha256').update(String(b)).digest();
+  return crypto.timingSafeEqual(x, y);
+}
+
+/** What the dashboard shows for one device. Never includes tokens, IPs or push tokens. */
+export function publicDevice(d, { offices, missingDays, now = new Date() }) {
+  const status = d.maintenance ? 'maintenance' : d.holder_id ? 'checked_out' : 'available';
+  return {
+    id: d.id,
+    name: d.name,
+    assetTag: d.asset_tag,
+    notes: d.notes,
+    platform: d.platform,
+    model: d.model,
+    manufacturer: d.manufacturer,
+    osVersion: d.os_version,
+    tracked: d.tracked,
+    status,
+    office: d.office ? { id: d.office, name: officeName(offices, d.office) } : null,
+    lastOffice: d.last_office ? { id: d.last_office, name: officeName(offices, d.last_office) } : null,
+    holder: d.holder_id ? { id: d.holder_id, name: d.holder_name, since: d.held_since } : null,
+    battery: d.battery,
+    charging: d.charging,
+    lastSeen: d.last_seen,
+    lastUnlock: d.last_unlock_at,
+    stale: d.tracked ? isStale(d, missingDays, now) : false,
+    createdAt: d.created_at,
+  };
+}
+
+export function createAdminRouter({ store, service, config }) {
+  const router = express.Router();
+  router.use(express.json({ limit: '32kb' }));
+  const opts = () => ({ offices: config.offices, missingDays: config.rules.missingDays });
+
+  router.use((req, res, next) => {
+    if (!config.dashboardPassword) {
+      return res.status(503).json({ error: 'The dashboard is turned off. Set DASHBOARD_PASSWORD on the server and restart it.' });
+    }
+    if (!safeEqual(req.get('x-dashboard-key') || '', config.dashboardPassword)) {
+      return res.status(401).json({ error: 'Wrong dashboard password.' });
+    }
+    // Who is using the dashboard, for the activity log. Typed at sign-in; informational only.
+    const who = str(req.get('x-dashboard-user'), 40);
+    req.actor = who ? `dashboard: ${who}` : 'dashboard';
+    next();
+  });
+
+  const deviceOr404 = async (id) => {
+    const d = await store.getDevice(Number(id));
+    if (!d) throw new UserError('Device not found.');
+    return d;
+  };
+  const officeIds = () => new Set(config.offices.map((o) => o.id));
+
+  /** Everything the dashboard needs in one request (it polls this). */
+  router.get('/snapshot', async (req, res) => {
+    const now = new Date();
+    const [devices, developers, events] = await Promise.all([store.listDevices(), store.listAllUsers(), store.listEvents({ limit: 300 })]);
+    res.json({
+      devices: devices.map((d) => publicDevice(d, { ...opts(), now })),
+      developers,
+      events,
+      offices: config.offices.map((o) => ({ id: o.id, name: o.name })),
+      chat: config.chat,
+      rules: { autoReturnHours: config.rules.autoReturnHours, remindAfterHours: config.rules.remindAfterHours, missingDays: config.rules.missingDays },
+      serverTime: now,
+    });
+  });
+
+  // ---------- devices ----------
+  router.post('/devices', async (req, res) => {
+    const b = req.body || {};
+    const name = str(b.name);
+    const platform = str(b.platform)?.toLowerCase();
+    if (!name) throw new UserError('Name is required.');
+    if (!PLATFORMS.has(platform)) throw new UserError('Platform must be Android or iOS.');
+    const office = str(b.office, 40) || null;
+    if (office && !officeIds().has(office)) throw new UserError('Unknown office.');
+    const device = await store.addManualDevice({
+      name, platform, model: str(b.model), manufacturer: str(b.manufacturer), osVersion: str(b.osVersion, 40),
+      office, assetTag: str(b.assetTag, 40), notes: str(b.notes, 500),
+    });
+    await store.logEvent({ action: 'added', device, actor: req.actor, detail: 'added by hand (no app)' });
+    service.changed();
+    res.json({ device: publicDevice(device, opts()) });
+  });
+
+  router.patch('/devices/:id', async (req, res) => {
+    const before = await deviceOr404(req.params.id);
+    const b = req.body || {};
+    const patch = {
+      name: str(b.name), assetTag: str(b.assetTag, 40), notes: str(b.notes, 500),
+      model: str(b.model), osVersion: str(b.osVersion, 40),
+      maintenance: typeof b.maintenance === 'boolean' ? b.maintenance : undefined,
+    };
+    if (b.name !== undefined && !patch.name) throw new UserError('Name cannot be empty.');
+    if (b.office !== undefined) {
+      if (before.tracked) throw new UserError('This phone reports its own office from its network.');
+      patch.office = str(b.office, 40) || null;
+      if (patch.office && !officeIds().has(patch.office)) throw new UserError('Unknown office.');
+    }
+    if (patch.maintenance && before.holder_id) {
+      await service.giveBack(before.id, { reason: 'returned', via: 'dashboard', actor: req.actor });
+    }
+    const device = await store.updateDevice(before.id, patch);
+    const changes = [];
+    if (patch.name && patch.name !== before.name) changes.push(`renamed from "${before.name}"`);
+    if (patch.maintenance !== undefined && patch.maintenance !== before.maintenance) changes.push(patch.maintenance ? 'moved to maintenance' : 'back in service');
+    for (const [k, label] of [['assetTag', 'asset tag'], ['notes', 'notes'], ['model', 'model'], ['osVersion', 'OS version']]) {
+      const col = { assetTag: 'asset_tag', notes: 'notes', model: 'model', osVersion: 'os_version' }[k];
+      if (b[k] !== undefined && (patch[k] || null) !== (before[col] || null)) changes.push(`${label} updated`);
+    }
+    if (patch.office !== undefined && patch.office !== before.last_office) changes.push(`office set to ${patch.office ? officeName(config.offices, patch.office) : 'none'}`);
+    if (changes.length) await store.logEvent({ action: 'edited', device, actor: req.actor, detail: changes.join(', ') });
+    service.changed();
+    res.json({ device: publicDevice(device, opts()) });
+  });
+
+  router.post('/devices/:id/checkout', async (req, res) => {
+    const d = await deviceOr404(req.params.id);
+    const userId = str(req.body?.userId, 80);
+    if (!userId) throw new UserError('Pick a developer.');
+    await service.checkout(d.id, userId, 'dashboard', { actor: req.actor });
+    res.json({ device: publicDevice(await store.getDevice(d.id), opts()) });
+  });
+
+  router.post('/devices/:id/return', async (req, res) => {
+    const d = await deviceOr404(req.params.id);
+    await service.giveBack(d.id, { reason: 'returned', via: 'dashboard', actor: req.actor });
+    res.json({ device: publicDevice(await store.getDevice(d.id), opts()) });
+  });
+
+  router.delete('/devices/:id', async (req, res) => {
+    const d = await deviceOr404(req.params.id);
+    await store.deleteDevice(d.id);
+    await store.logEvent({ action: 'removed', device: d, userName: d.holder_name ?? null, actor: req.actor,
+      detail: d.holder_id ? `was checked out to ${d.holder_name}` : null });
+    service.changed();
+    res.json({ ok: true });
+  });
+
+  // ---------- developers ----------
+  router.post('/developers', async (req, res) => {
+    const name = str(req.body?.name, 60);
+    if (!name) throw new UserError('Name is required.');
+    const user = await store.addManualUser(name);
+    await store.logEvent({ action: 'developer', userName: user.name, actor: req.actor, detail: 'added' });
+    res.json({ developer: user });
+  });
+
+  router.patch('/developers/:id', async (req, res) => {
+    const before = await store.getUser(req.params.id);
+    if (!before) throw new UserError('Developer not found.');
+    const name = str(req.body?.name, 60);
+    const active = typeof req.body?.active === 'boolean' ? req.body.active : undefined;
+    if (req.body?.name !== undefined && !name) throw new UserError('Name cannot be empty.');
+    if (active === false && before.active) {
+      // Nobody inactive should still hold phones.
+      for (const d of await store.devicesHeldBy(before.id)) {
+        await service.giveBack(d.id, { reason: 'returned', via: 'dashboard', actor: req.actor });
+      }
+    }
+    await store.updateUser(before.id, { name, active });
+    const detail = [name && name !== before.name && `renamed from "${before.name}"`,
+      active === false && before.active && 'deactivated', active === true && !before.active && 'reactivated'].filter(Boolean).join(', ');
+    if (detail) await store.logEvent({ action: 'developer', userName: name || before.name, actor: req.actor, detail });
+    service.changed();
+    res.json({ developer: await store.getUser(before.id) });
+  });
+
+  router.use((err, req, res, _next) => {
+    if (err instanceof UserError) return res.status(400).json({ error: err.message });
+    if (err?.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid JSON.' });
+    console.error('[dashboard]', err);
+    res.status(500).json({ error: 'Server error.' });
+  });
+
+  return router;
+}

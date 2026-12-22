@@ -1,0 +1,173 @@
+// Business rules shared by the phone API, the chat bot and the background rules.
+import { officeForIp, officeName } from './offices.js';
+import { deviceLabel, locationText, slackDialect } from './format.js';
+
+export class UserError extends Error {}
+
+/**
+ * The chat platform, as seen by the service:
+ *   log(text)                  post to the activity channel
+ *   dm(userId, text, buttons?) direct message; buttons = [{ label, action, value, style? }]
+ *   push(device, {title,body}) iOS push notification
+ *   changed()                  something changed (Mattermost refreshes its live dashboard post)
+ */
+export const nullNotifier = { log: async () => {}, dm: async () => {}, push: async () => false, changed: async () => {} };
+
+export function createService({ store, notifier = nullNotifier, offices = [], rules = {}, fmt = slackDialect, clock = () => new Date() }) {
+  const r = { autoReturnHours: 3, remindAfterHours: 48, missingDays: 3, pushCooldownMinutes: 60, ...rules };
+  const n = { ...nullNotifier, ...notifier };
+  const b = fmt.b;
+
+  // Notifications must never break a check-in, so failures are logged and swallowed.
+  const safe = (p) => Promise.resolve(p).catch((e) => console.error('[notify]', e?.message || e));
+  const changed = () => safe(n.changed());
+  // The activity log is best-effort too.
+  const record = (event, now) => safe(store.logEvent(event, now));
+  const VIA = { app: 'phone', chat: 'chat', handover: 'chat (handover)', rule: 'rule' };
+
+  const service = {
+    fmt,
+
+    /** Public view of a device for the phone apps. */
+    async state(deviceId) {
+      const d = await store.getDevice(deviceId);
+      return {
+        device: { id: d.id, name: d.name, platform: d.platform },
+        holder: d.holder_id ? { id: d.holder_id, name: d.holder_name, since: d.held_since } : null,
+        office: d.office ? { id: d.office, name: officeName(offices, d.office) } : null,
+        users: await store.listActiveUsers(),
+        serverTime: clock(),
+      };
+    },
+
+    /**
+     * Called on every request from a phone: records where it is (from its public IP)
+     * and anything it reported. Returns the refreshed device.
+     */
+    async report(device, ip, { battery, charging, unlock = false, trigger } = {}) {
+      const now = clock();
+      const office = officeForIp(ip, offices)?.id ?? null;
+      await store.touchDevice(device.id, { office, ip, battery, charging, unlock }, now);
+
+      if (office !== device.office || device.missing_notified) changed();
+      if (office && device.last_office && office !== device.last_office) {
+        record({ action: 'moved', device, actor: 'phone', userName: device.holder_name ?? null,
+          detail: `${officeName(offices, device.last_office)} → ${officeName(offices, office)}` }, now);
+        safe(n.log(`📍 ${b(deviceLabel(device))} moved from ${officeName(offices, device.last_office)} to ${officeName(offices, office)}`));
+      }
+
+      const fresh = await store.getDevice(device.id);
+
+      // iOS can't open the app on unlock. When a Shortcuts automation reports the phone is
+      // in use (e.g. it joined office Wi-Fi) and nobody is checked in, ask by push notification.
+      if (fresh.platform === 'ios' && trigger === 'automation' && !fresh.holder_id && fresh.push_token) {
+        const last = fresh.last_push_at ? new Date(fresh.last_push_at) : null;
+        if (!last || now - last > r.pushCooldownMinutes * 60 * 1000) {
+          await store.markPushed(fresh.id, now);
+          safe(n.push(fresh, {
+            title: "Who's using this iPhone?",
+            body: `${fresh.name} isn't checked out. Tap to check in.`,
+          }));
+        }
+      }
+      return fresh;
+    },
+
+    async checkout(deviceId, userId, via, { actor } = {}) {
+      const now = clock();
+      const device = await store.getDevice(deviceId);
+      if (!device) throw new UserError('Device not found.');
+      const user = await store.getUser(userId);
+      if (!user) throw new UserError('Unknown developer.');
+      if (!user.active) throw new UserError(`${user.name} is no longer an active developer.`);
+      if (device.maintenance) throw new UserError(`${device.name} is in maintenance and can't be checked out.`);
+      if (device.holder_id === userId) return { device, already: true, previous: null };
+
+      const previous = device.holder_id ? { id: device.holder_id, name: device.holder_name, handle: device.holder_handle } : null;
+      if (previous) await store.endSession(deviceId, via === 'handover' ? 'handover' : 'taken', now);
+      await store.startSession(deviceId, userId, device.office ?? device.last_office, now);
+      const fresh = await store.getDevice(deviceId);
+
+      const from = previous ? ` (from ${previous.name})` : '';
+      record({ action: 'checkout', device: fresh, userName: user.name, actor: actor || VIA[via] || via,
+        detail: [previous && `taken from ${previous.name}`, locationText(fresh, offices)].filter(Boolean).join(' · ') }, now);
+      safe(n.log(`📱 ${b(deviceLabel(fresh))} → ${b(user.name)}${from} · ${locationText(fresh, offices)} · via ${via}`));
+      if (previous && via !== 'handover') {
+        safe(n.dm(previous.id, `ℹ️ ${b(deviceLabel(fresh))} is now checked out to ${b(user.name)} (${via}), so it's no longer under your name.`));
+      }
+      changed();
+      return { device: fresh, already: false, previous };
+    },
+
+    /** End the current check-out. `byUserId` is who asked (null for the phone or a rule). */
+    async giveBack(deviceId, { reason, byUserId = null, via, actor }) {
+      const now = clock();
+      const device = await store.getDevice(deviceId);
+      if (!device) throw new UserError('Device not found.');
+      if (!device.holder_id) return { device, ended: null };
+      const ended = await store.endSession(deviceId, reason, now);
+      const fresh = await store.getDevice(deviceId);
+      const where = locationText(fresh, offices);
+      const label = b(deviceLabel(fresh));
+      let by = null;
+      if (byUserId && byUserId !== device.holder_id) by = await store.getUser(byUserId);
+      record({ action: reason === 'auto' ? 'auto_return' : 'return', device: fresh, userName: device.holder_name,
+        actor: actor || (by ? by.name : VIA[via] || via),
+        detail: reason === 'auto' ? `charging at ${where}, not unlocked for ${r.autoReturnHours}h` : where }, now);
+
+      if (reason === 'auto') {
+        safe(n.log(`↩️ ${label} auto-returned from ${b(device.holder_name)} · charging at ${where}, not unlocked for ${r.autoReturnHours}h`));
+        safe(n.dm(device.holder_id, `↩️ ${label} was marked as returned: it has been charging at ${where} without being unlocked for ${r.autoReturnHours}h. If you still have it, run \`/device take #${fresh.id}\`.`));
+      } else {
+        safe(n.log(`↩️ ${label} returned by ${b(device.holder_name)} · ${where} · via ${via}`));
+        if (byUserId && byUserId !== device.holder_id) {
+          safe(n.dm(device.holder_id, `ℹ️ ${label} was marked as returned by ${by ? fmt.mention(by) : 'someone else'}.`));
+        }
+      }
+      changed();
+      return { device: fresh, ended };
+    },
+
+    /** Something changed outside the service (rename, remove, new device). */
+    changed,
+
+    /** Background rules: auto-return, long-hold reminders, missing devices. Runs every few minutes. */
+    async runRules() {
+      const now = clock();
+      const done = { autoReturned: [], reminded: [], missing: [] };
+
+      for (const { id } of await store.autoReturnCandidates(now, r.autoReturnHours)) {
+        await service.giveBack(id, { reason: 'auto', via: 'rule' });
+        done.autoReturned.push(id);
+      }
+
+      for (const { id } of await store.reminderCandidates(now, r.remindAfterHours)) {
+        const d = await store.getDevice(id);
+        await store.markReminded(d.session_id, now);
+        safe(n.dm(d.holder_id, `⏰ You've had ${b(deviceLabel(d))} since ${fmt.date(d.held_since, now)}. Still using it?`, reminderButtons(d)));
+        done.reminded.push(id);
+      }
+
+      for (const { id } of await store.missingCandidates(now, r.missingDays)) {
+        const d = await store.getDevice(id);
+        await store.markMissingNotified(id);
+        const who = d.holder_id ? `last with ${b(d.holder_name)}` : 'not checked out';
+        safe(n.log(`⚠️ ${b(deviceLabel(d))} hasn't reported in ${r.missingDays} days (${who}, ${locationText(d, offices)}). Is the app still installed?`));
+        done.missing.push(id);
+      }
+      if (done.missing.length) changed();
+      return done;
+    },
+  };
+  return service;
+}
+
+export const reminderButtons = (d) => [
+  { label: 'Still using it', action: 'dt_keep', value: String(d.id) },
+  { label: 'Mark returned', action: 'dt_return', value: String(d.id), style: 'primary' },
+];
+
+export const handoverButtons = (d, requesterId) => [
+  { label: 'Hand it over', action: 'dt_handover', value: `${d.id}:${requesterId}`, style: 'primary' },
+  { label: 'Still need it', action: 'dt_decline', value: `${d.id}:${requesterId}` },
+];

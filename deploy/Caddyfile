@@ -1,0 +1,8 @@
+# Caddy gets and renews HTTPS certificates automatically (Let's Encrypt).
+{$CHAT_DOMAIN} {
+	reverse_proxy mattermost:8065
+}
+
+{$DEVICETRACK_DOMAIN} {
+	reverse_proxy devicetrack:3000
+}

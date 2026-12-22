@@ -1,0 +1,112 @@
+// REST API used by the Android and iOS apps. Each phone authenticates with the
+// token it received when it enrolled (Authorization: Bearer <token>).
+import crypto from 'node:crypto';
+import express from 'express';
+import { officeForIp } from './offices.js';
+import { UserError } from './service.js';
+
+const PLATFORMS = new Set(['android', 'ios']);
+const str = (v, max = 120) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+
+function safeEqual(a, b) {
+  const x = Buffer.from(String(a));
+  const y = Buffer.from(String(b));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+
+export function createApiRouter({ store, service, config }) {
+  const router = express.Router();
+  router.use(express.json({ limit: '32kb' }));
+
+  /** Setup helper: shows the public IP the server sees, to fill in OFFICES. */
+  router.get('/ip', (req, res) => {
+    const office = officeForIp(req.ip, config.offices);
+    res.json({ ip: req.ip, office: office ? { id: office.id, name: office.name } : null });
+  });
+
+  router.post('/enroll', async (req, res) => {
+    if (!config.enrollKey) return res.status(503).json({ error: 'ENROLL_KEY is not set on the server.' });
+    const b = req.body || {};
+    if (!safeEqual(str(b.enrollKey, 200), config.enrollKey)) return res.status(403).json({ error: 'Wrong enrollment key.' });
+    const platform = str(b.platform).toLowerCase();
+    if (!PLATFORMS.has(platform)) return res.status(400).json({ error: 'platform must be android or ios.' });
+    const name = str(b.name) || [str(b.manufacturer), str(b.model)].filter(Boolean).join(' ') || 'Unnamed device';
+    const { device, token } = await store.enrollDevice({
+      name, platform, model: str(b.model), manufacturer: str(b.manufacturer),
+      osVersion: str(b.osVersion, 40), hardwareId: str(b.hardwareId, 200),
+    });
+    await service.report(device, req.ip);
+    await store.logEvent({ action: 'enrolled', device, actor: 'phone', detail: [device.manufacturer, device.model].filter(Boolean).join(' ') || null });
+    service.changed();
+    res.json({ deviceId: device.id, token, state: await service.state(device.id) });
+  });
+
+  // Everything below needs a device token.
+  router.use(async (req, res, next) => {
+    const m = /^Bearer\s+(.+)$/i.exec(req.get('authorization') || '');
+    const device = m ? await store.deviceByToken(m[1].trim()) : null;
+    if (!device) return res.status(401).json({ error: 'Device not enrolled (or it was removed). Enroll again.' });
+    req.device = device;
+    next();
+  });
+
+  const reportBody = (b = {}) => ({
+    battery: Number.isInteger(b.battery) ? b.battery : undefined,
+    charging: typeof b.charging === 'boolean' ? b.charging : undefined,
+    trigger: str(b.trigger, 40) || undefined,
+  });
+
+  router.get('/state', async (req, res) => {
+    await service.report(req.device, req.ip);
+    res.json(await service.state(req.device.id));
+  });
+
+  /** Android calls this on every unlock; the answer decides whether to show the check-in screen. */
+  router.post('/unlock', async (req, res) => {
+    await service.report(req.device, req.ip, { ...reportBody(req.body), unlock: true });
+    res.json(await service.state(req.device.id));
+  });
+
+  router.post('/heartbeat', async (req, res) => {
+    await service.report(req.device, req.ip, reportBody(req.body));
+    res.json(await service.state(req.device.id));
+  });
+
+  router.post('/checkout', async (req, res) => {
+    await service.report(req.device, req.ip);
+    await service.checkout(req.device.id, str(req.body?.userId, 40), 'app');
+    res.json(await service.state(req.device.id));
+  });
+
+  router.post('/return', async (req, res) => {
+    await service.report(req.device, req.ip);
+    await service.giveBack(req.device.id, { reason: 'returned', via: 'app' });
+    res.json(await service.state(req.device.id));
+  });
+
+  router.post('/push-token', async (req, res) => {
+    const token = str(req.body?.token, 400);
+    const env = str(req.body?.env, 20) === 'sandbox' ? 'sandbox' : 'production';
+    if (!/^[0-9a-f]{32,400}$/i.test(token)) return res.status(400).json({ error: 'Invalid push token.' });
+    await store.setPushToken(req.device.id, token, env);
+    res.json({ ok: true });
+  });
+
+  router.post('/rename', async (req, res) => {
+    const name = str(req.body?.name);
+    if (!name) return res.status(400).json({ error: 'name is required.' });
+    await store.renameDevice(req.device.id, name);
+    service.changed();
+    res.json(await service.state(req.device.id));
+  });
+
+  // Express 5 forwards rejected promises here.
+  router.use((err, req, res, _next) => {
+    if (err instanceof UserError) return res.status(400).json({ error: err.message });
+    if (err?.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid JSON.' });
+    console.error('[api]', err);
+    res.status(500).json({ error: 'Server error.' });
+  });
+
+  return router;
+}

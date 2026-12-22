@@ -1,0 +1,147 @@
+// Web dashboard API, exercised over real HTTP.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import express from 'express';
+import { createDb } from '../src/db.js';
+import { createStore } from '../src/store.js';
+import { createService } from '../src/service.js';
+import { createAdminRouter } from '../src/admin.js';
+import { createApiRouter } from '../src/api.js';
+import { parseOffices } from '../src/config.js';
+
+const config = {
+  offices: parseOffices(JSON.stringify([{ id: 'A', name: 'Office A', ips: ['127.0.0.1', '::1'] }, { id: 'B', name: 'Office B', ips: ['198.51.100.0/24'] }])),
+  rules: { autoReturnHours: 3, remindAfterHours: 48, missingDays: 3 },
+  dashboardPassword: 'secret-pass',
+  enrollKey: 'enroll-key',
+  chat: 'none',
+};
+
+let server, base, store, db;
+
+before(async () => {
+  db = await createDb('pglite:memory');
+  store = createStore(db);
+  const service = createService({ store, offices: config.offices, rules: config.rules });
+  await store.seedManualUsers([{ id: 'dev-rahul', name: 'Rahul' }]);
+  const app = express();
+  app.use('/api/admin', createAdminRouter({ store, service, config }));
+  app.use('/api', createApiRouter({ store, service, config }));
+  await new Promise((resolve) => { server = app.listen(0, '127.0.0.1', resolve); });
+  base = `http://127.0.0.1:${server.address().port}/api`;
+});
+after(async () => { server.close(); await db.close(); });
+
+async function call(path, { method = 'GET', body, key = 'secret-pass', user = 'Jay' } = {}) {
+  const res = await fetch(base + path, {
+    method,
+    headers: { ...(key ? { 'X-Dashboard-Key': key } : {}), 'X-Dashboard-User': user, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return { status: res.status, json: await res.json() };
+}
+
+test('dashboard: wrong or missing password is refused', async () => {
+  assert.equal((await call('/admin/snapshot', { key: null })).status, 401);
+  assert.equal((await call('/admin/snapshot', { key: 'nope' })).status, 401);
+  assert.equal((await call('/admin/snapshot')).status, 200);
+});
+
+test('dashboard: full flow — developers, manual device, assign, maintenance, activity', async () => {
+  // Add a developer; a second one with the same name gets its own id.
+  const priya = (await call('/admin/developers', { method: 'POST', body: { name: 'Priya' } })).json.developer;
+  const priya2 = (await call('/admin/developers', { method: 'POST', body: { name: 'Priya' } })).json.developer;
+  assert.equal(priya.id, 'dev-priya');
+  assert.equal(priya2.id, 'dev-priya-2');
+
+  // A device without the app.
+  const add = await call('/admin/devices', { method: 'POST', body: { name: 'iPhone 13', platform: 'ios', office: 'B', assetTag: 'MOB-013' } });
+  assert.equal(add.status, 200);
+  const id = add.json.device.id;
+  assert.equal(add.json.device.tracked, false);
+  assert.equal(add.json.device.stale, false, 'manual devices never count as "not seen"');
+  assert.equal(add.json.device.lastOffice.name, 'Office B');
+  assert.equal((await call('/admin/devices', { method: 'POST', body: { name: 'X', platform: 'windows' } })).status, 400);
+
+  // Assign, reassign, return.
+  assert.equal((await call(`/admin/devices/${id}/checkout`, { method: 'POST', body: { userId: 'dev-rahul' } })).json.device.holder.name, 'Rahul');
+  assert.equal((await call(`/admin/devices/${id}/checkout`, { method: 'POST', body: { userId: 'dev-priya' } })).json.device.holder.name, 'Priya');
+  assert.equal((await call(`/admin/devices/${id}/checkout`, { method: 'POST', body: { userId: 'nobody' } })).status, 400);
+
+  // Maintenance returns it and blocks check-outs.
+  const m = await call(`/admin/devices/${id}`, { method: 'PATCH', body: { maintenance: true, notes: 'Cracked screen' } });
+  assert.equal(m.json.device.status, 'maintenance');
+  assert.equal(m.json.device.holder, null);
+  const blocked = await call(`/admin/devices/${id}/checkout`, { method: 'POST', body: { userId: 'dev-rahul' } });
+  assert.equal(blocked.status, 400);
+  assert.match(blocked.json.error, /maintenance/);
+  await call(`/admin/devices/${id}`, { method: 'PATCH', body: { maintenance: false, name: 'iPhone 13 mini' } });
+
+  // Deactivating a developer returns what they hold and hides them from phones.
+  await call(`/admin/devices/${id}/checkout`, { method: 'POST', body: { userId: 'dev-priya-2' } });
+  await call('/admin/developers/dev-priya-2', { method: 'PATCH', body: { active: false } });
+  const snap = (await call('/admin/snapshot')).json;
+  const dev = snap.devices.find((d) => d.id === id);
+  assert.equal(dev.status, 'available');
+  assert.equal(dev.name, 'iPhone 13 mini');
+  assert.equal(dev.notes, 'Cracked screen');
+  assert.ok(!(await store.listActiveUsers()).some((u) => u.id === 'dev-priya-2'));
+  const inactive = await call(`/admin/devices/${id}/checkout`, { method: 'POST', body: { userId: 'dev-priya-2' } });
+  assert.match(inactive.json.error, /no longer an active developer/);
+
+  // Activity log has everything, newest first, with who did it.
+  const actions = snap.events.map((e) => e.action);
+  for (const a of ['added', 'checkout', 'return', 'edited', 'developer']) assert.ok(actions.includes(a), `log has ${a}`);
+  const firstCheckout = snap.events.filter((e) => e.action === 'checkout').at(-1);
+  assert.equal(firstCheckout.user_name, 'Rahul');
+  assert.equal(firstCheckout.actor, 'dashboard: Jay');
+  assert.ok(snap.events.some((e) => e.action === 'edited' && /moved to maintenance/.test(e.detail)));
+
+  // Remove: gone from the list, still in the log.
+  assert.equal((await call(`/admin/devices/${id}`, { method: 'DELETE' })).status, 200);
+  const after = (await call('/admin/snapshot')).json;
+  assert.ok(!after.devices.some((d) => d.id === id));
+  assert.ok(after.events.some((e) => e.action === 'removed' && e.device_name === 'iPhone 13 mini'));
+});
+
+test('dashboard: phones with the app are logged too, and their office cannot be set by hand', async () => {
+  const enroll = await fetch(`${base}/enroll`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enrollKey: 'enroll-key', platform: 'android', name: 'Pixel 4a', hardwareId: 'hw-1' }),
+  }).then((r) => r.json());
+  const res = await fetch(`${base}/checkout`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${enroll.token}` },
+    body: JSON.stringify({ userId: 'dev-rahul' }),
+  });
+  assert.equal(res.status, 200);
+  const snap = (await call('/admin/snapshot')).json;
+  const d = snap.devices.find((x) => x.id === enroll.deviceId);
+  assert.equal(d.office.name, 'Office A');
+  assert.equal(d.tracked, true);
+  assert.ok(!('token_hash' in d) && !('last_ip' in d) && !('push_token' in d), 'no secrets or IPs in the dashboard data');
+  assert.ok(snap.events.some((e) => e.action === 'enrolled' && e.device_id === d.id));
+  assert.ok(snap.events.some((e) => e.action === 'checkout' && e.device_id === d.id && e.actor === 'phone'));
+  assert.equal((await call(`/admin/devices/${d.id}`, { method: 'PATCH', body: { office: 'B' } })).status, 400);
+});
+
+test('dashboard: off when DASHBOARD_PASSWORD is empty', async () => {
+  const app = express();
+  app.use('/api/admin', createAdminRouter({ store, service: null, config: { ...config, dashboardPassword: '' } }));
+  const s = await new Promise((resolve) => { const x = app.listen(0, '127.0.0.1', () => resolve(x)); });
+  const res = await fetch(`http://127.0.0.1:${s.address().port}/api/admin/snapshot`, { headers: { 'X-Dashboard-Key': '' } });
+  s.close();
+  assert.equal(res.status, 503);
+});
+
+test('chat sync does not deactivate developers added by hand', async () => {
+  await store.replaceUsers([{ id: 'MM1', name: 'From Mattermost' }]);
+  const active = (await store.listActiveUsers()).map((u) => u.id);
+  assert.ok(active.includes('MM1'));
+  assert.ok(active.includes('dev-rahul'));
+});
+
+test('hand-added devices are described by their set office, not as "away"', async () => {
+  const { locationText } = await import('../src/format.js');
+  assert.equal(locationText({ tracked: false, office: null, last_office: 'B' }, config.offices), 'Office B');
+  assert.equal(locationText({ tracked: true, office: null, last_office: 'B' }, config.offices), 'away from office (last in Office B)');
+});
