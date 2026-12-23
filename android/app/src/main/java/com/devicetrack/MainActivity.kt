@@ -1,10 +1,10 @@
 package com.devicetrack
 
-import android.Manifest
+import android.app.NotificationManager
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
-import android.content.pm.PackageManager
+import android.content.SharedPreferences
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
@@ -39,8 +39,8 @@ class MainActivity : Activity() {
     private val checkIn by lazy {
         CheckInOverlay(
             this, activity = this,
-            onPick = { u -> checkOutWith { api.checkout(u.id) } },
-            onAddName = { name -> checkOutWith { api.checkoutNew(name) } },
+            onPick = { u, office -> checkOutWith { api.checkout(u.id, office) } },
+            onAddName = { name, office -> checkOutWith { api.checkoutNew(name, office) } },
         )
     }
 
@@ -88,7 +88,10 @@ class MainActivity : Activity() {
     /** The check-in card sits on top without pausing us: refresh when it goes away. */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && prefs.enrolled) refresh()
+        if (hasFocus && prefs.enrolled) {
+            render() // a check-out on the unlock screen is already saved: show it without waiting for the network
+            refresh()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -156,6 +159,7 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         text(if (held) "With ${s?.holderName}" else "Nobody has it", size = 20f, bold = true, into = c, top = 8)
         text(s?.officeName ?: "Office unknown", size = 14f, color = Ui.INK_MUTED, into = c)
+        if (prefs.queue.isNotEmpty()) text("Offline · saved, will send when back online", size = 13f, color = Ui.AMBER, into = c, top = 6)
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         c.addView(actions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) })
         button(if (held) "Switch user" else "Check out", into = actions, weight = 1f) { pickDeveloper() }
@@ -163,23 +167,25 @@ class MainActivity : Activity() {
 
         // --- setup ---
         val overlayOk = Settings.canDrawOverlays(this)
-        val notifOk = Build.VERSION.SDK_INT < 33 ||
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        val notifOk = getSystemService(NotificationManager::class.java).areNotificationsEnabled()
         val batteryOk = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+        val lockOk = ScreenLock.allowed(this)
+        val allOk = overlayOk && notifOk && batteryOk && lockOk
         val setup = card()
         text("Setup", size = 15f, bold = true, into = setup)
-        if (overlayOk && notifOk && batteryOk) {
+        if (allOk) {
             text("✓  All set — the check-in screen shows on unlock", size = 14f, color = Ui.GREEN, into = setup, top = 4)
         } else {
             text("Needed so the check-in screen keeps working.", size = 13f, color = Ui.INK_MUTED, into = setup)
         }
-        if (!(overlayOk && notifOk && batteryOk)) check(setup, "Show over other apps", overlayOk) {
+        if (!allOk) check(setup, "Show over other apps", overlayOk) {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         }
-        if (Build.VERSION.SDK_INT >= 33 && !(overlayOk && notifOk && batteryOk)) check(setup, "Notifications", notifOk) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        if (!allOk) check(setup, "Notifications", notifOk) {
+            startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
         }
-        if (!(overlayOk && notifOk && batteryOk)) check(setup, "Run in background", batteryOk) {
+        if (!allOk) check(setup, "Lock the phone when returned", lockOk) { startActivity(ScreenLock.requestIntent(this)) }
+        if (!allOk) check(setup, "Run in background", batteryOk) {
             startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
         }
         val oem = Build.MANUFACTURER.lowercase()
@@ -204,6 +210,7 @@ class MainActivity : Activity() {
                 .setMessage("Remove this phone's DeviceTrack setup? You can enroll it again later.")
                 .setPositiveButton("Unenroll") { _, _ ->
                     TrackerService.stop(this)
+                    ScreenLock.release(this)
                     prefs.clear()
                     render()
                 }
@@ -253,7 +260,8 @@ class MainActivity : Activity() {
                 r.onSuccess {
                     checkIn.dismiss()
                     render()
-                    Toast.makeText(this, "Checked out to ${it.holderName ?: "you"}", Toast.LENGTH_SHORT).show()
+                    WifiSwitch.checkedIn(this)
+                    Toast.makeText(this, "Checked out to ${it.holderName ?: "you"}${savedNote()}", Toast.LENGTH_SHORT).show()
                     TrackerService.start(this, TrackerService.ACTION_REFRESH)
                 }.onFailure {
                     if (!prefs.enrolled) {
@@ -265,6 +273,21 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun savedNote() = if (prefs.queue.isEmpty()) "" else " · saved, will send when online"
+
+    /** The service sent (or saved) something while this screen is open. */
+    private val onQueueChange = SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key == Prefs.KEY_QUEUE) render() }
+
+    override fun onStart() {
+        super.onStart()
+        prefs.listen(onQueueChange)
+    }
+
+    override fun onStop() {
+        prefs.unlisten(onQueueChange)
+        super.onStop()
     }
 
     override fun onDestroy() {
@@ -280,7 +303,10 @@ class MainActivity : Activity() {
                 TrackerService.start(this, TrackerService.ACTION_REFRESH)
                 r.onSuccess { s ->
                     render()
-                    if (s.holderId == null) Toast.makeText(this, "Returned${s.officeName?.let { " · $it" } ?: ""}", Toast.LENGTH_SHORT).show()
+                    if (s.holderId == null) {
+                        Toast.makeText(this, "Returned${s.officeName?.let { " · $it" } ?: ""}${savedNote()}", Toast.LENGTH_SHORT).show()
+                        ScreenLock.closeAndLock(this)
+                    }
                     onDone()
                 }.onFailure {
                     render()

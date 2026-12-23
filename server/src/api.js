@@ -56,6 +56,12 @@ export function createApiRouter({ store, service, config }) {
     trigger: str(b.trigger, 40) || undefined,
   });
 
+  /** "I'm in …" at check-out, "I left it in …" at return: chosen on the phone, optional. */
+  const pickedOffice = (req) => str(req.body?.office, 40) || null;
+
+  /** Set when the phone was offline: how long ago this really happened. */
+  const agoMs = (req) => (Number.isFinite(req.body?.agoMs) ? Math.max(0, req.body.agoMs) : 0);
+
   router.get('/state', async (req, res) => {
     await service.report(req.device, req.ip);
     res.json(await service.state(req.device.id));
@@ -74,7 +80,7 @@ export function createApiRouter({ store, service, config }) {
 
   router.post('/checkout', async (req, res) => {
     await service.report(req.device, req.ip);
-    await service.checkout(req.device.id, str(req.body?.userId, 40), 'app');
+    await service.checkout(req.device.id, str(req.body?.userId, 40), 'app', { office: pickedOffice(req), agoMs: agoMs(req) });
     res.json(await service.state(req.device.id));
   });
 
@@ -85,6 +91,8 @@ export function createApiRouter({ store, service, config }) {
   router.post('/checkout-new', async (req, res) => {
     const name = str(req.body?.name, 60).replace(/\s+/g, ' ');
     if (name.length < 2) throw new UserError('Please enter your name.');
+    const office = pickedOffice(req);
+    if (office && !config.offices.some((o) => o.id === office)) throw new UserError('Unknown office.'); // before adding anyone
     await service.report(req.device, req.ip);
     let user = await store.findUserByName(name);
     if (user && !user.active) throw new UserError(`“${user.name}” was turned off on the dashboard. Ask an admin to turn it back on.`);
@@ -92,14 +100,13 @@ export function createApiRouter({ store, service, config }) {
       user = await store.addManualUser(name);
       await store.logEvent({ action: 'developer', device: req.device, userName: user.name, actor: 'phone', detail: 'added from the phone' });
     }
-    await service.checkout(req.device.id, user.id, 'app');
+    await service.checkout(req.device.id, user.id, 'app', { office, agoMs: agoMs(req) });
     res.json(await service.state(req.device.id));
   });
 
   router.post('/return', async (req, res) => {
     await service.report(req.device, req.ip);
-    const office = str(req.body?.office, 40) || null; // "I left it in …", chosen on the phone
-    await service.giveBack(req.device.id, { reason: 'returned', via: 'app', office });
+    await service.giveBack(req.device.id, { reason: 'returned', via: 'app', office: pickedOffice(req), agoMs: agoMs(req) });
     res.json(await service.state(req.device.id));
   });
 

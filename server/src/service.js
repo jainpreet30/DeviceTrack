@@ -25,6 +25,20 @@ export function createService({ store, notifier = nullNotifier, offices = [], ru
   const record = (event, now) => safe(store.logEvent(event, now));
   const VIA = { app: 'phone', chat: 'chat', handover: 'chat (handover)', rule: 'rule' };
 
+  /**
+   * A phone that was offline sends its check-outs and returns later, saying how long ago each happened.
+   * Never earlier than what's already recorded for the phone, so its history stays in order.
+   */
+  const LATE_MS = 60 * 1000;
+  async function happenedAt(deviceId, agoMs) {
+    const now = clock();
+    if (!(agoMs > LATE_MS)) return { at: now, late: false };
+    const last = await store.lastSessionChange(deviceId);
+    const at = new Date(Math.max(now - Math.min(agoMs, 30 * 24 * 3600 * 1000), last ? new Date(last).getTime() : 0));
+    return { at, late: true };
+  }
+  const LATE_NOTE = 'saved offline, sent later';
+
   const service = {
     fmt,
 
@@ -36,7 +50,7 @@ export function createService({ store, notifier = nullNotifier, offices = [], ru
         holder: d.holder_id ? { id: d.holder_id, name: d.holder_name, since: d.held_since } : null,
         office: d.office ? { id: d.office, name: officeName(offices, d.office) } : null,
         users: await store.listActiveUsers(),
-        offices: offices.map((o) => ({ id: o.id, name: o.name })), // picked from when returning
+        offices: offices.map((o) => ({ id: o.id, name: o.name })), // picked from at check-in and return
         serverTime: clock(),
       };
     },
@@ -50,7 +64,6 @@ export function createService({ store, notifier = nullNotifier, offices = [], ru
       const office = officeForIp(ip, offices)?.id ?? null;
       await store.touchDevice(device.id, { office, ip, battery, charging, unlock }, now);
 
-      if (office !== device.office || device.missing_notified) changed();
       if (office && device.last_office && office !== device.last_office) {
         record({ action: 'moved', device, actor: 'phone', userName: device.holder_name ?? null,
           detail: `${officeName(offices, device.last_office)} → ${officeName(offices, office)}` }, now);
@@ -58,6 +71,7 @@ export function createService({ store, notifier = nullNotifier, offices = [], ru
       }
 
       const fresh = await store.getDevice(device.id);
+      if (fresh.office !== device.office || device.missing_notified) changed();
 
       // iOS can't open the app on unlock. When a Shortcuts automation reports the phone is
       // in use (e.g. it joined office Wi-Fi) and nobody is checked in, ask by push notification.
@@ -74,24 +88,30 @@ export function createService({ store, notifier = nullNotifier, offices = [], ru
       return fresh;
     },
 
-    async checkout(deviceId, userId, via, { actor } = {}) {
-      const now = clock();
+    /** `office` is where they say they are. It's remembered for their next check-in. */
+    async checkout(deviceId, userId, via, { actor, office = null, agoMs = 0 } = {}) {
+      const { at: now, late } = await happenedAt(deviceId, agoMs);
       const device = await store.getDevice(deviceId);
       if (!device) throw new UserError('Device not found.');
       const user = await store.getUser(userId);
       if (!user) throw new UserError('Unknown developer.');
       if (!user.active) throw new UserError(`${user.name} is no longer an active developer.`);
       if (device.maintenance) throw new UserError(`${device.name} is in maintenance and can't be checked out.`);
+      if (office && !offices.some((o) => o.id === office)) throw new UserError('Unknown office.');
       if (device.holder_id === userId) return { device, already: true, previous: null };
 
       const previous = device.holder_id ? { id: device.holder_id, name: device.holder_name, handle: device.holder_handle } : null;
       if (previous) await store.endSession(deviceId, via === 'handover' ? 'handover' : 'taken', now);
-      await store.startSession(deviceId, userId, device.office ?? device.last_office, now);
+      // If the phone is on an office's Wi-Fi, that is where it is, whatever was picked.
+      const picked = officeForIp(device.last_ip, offices) ? null : office;
+      await store.startSession(deviceId, userId, picked ?? device.office ?? device.last_office, now);
+      if (picked) await store.setPickedOffice(deviceId, picked);
+      if (office) await store.setUserOffice(userId, office);
       const fresh = await store.getDevice(deviceId);
 
       const from = previous ? ` (from ${previous.name})` : '';
       record({ action: 'checkout', device: fresh, userName: user.name, actor: actor || VIA[via] || via,
-        detail: [previous && `taken from ${previous.name}`, locationText(fresh, offices)].filter(Boolean).join(' · ') }, now);
+        detail: [previous && `taken from ${previous.name}`, locationText(fresh, offices), late && LATE_NOTE].filter(Boolean).join(' · ') }, now);
       safe(n.log(`📱 ${b(deviceLabel(fresh))} → ${b(user.name)}${from} · ${locationText(fresh, offices)} · via ${via}`));
       if (previous && via !== 'handover') {
         safe(n.dm(previous.id, `ℹ️ ${b(deviceLabel(fresh))} is now checked out to ${b(user.name)} (${via}), so it's no longer under your name.`));
@@ -101,17 +121,17 @@ export function createService({ store, notifier = nullNotifier, offices = [], ru
     },
 
     /** End the current check-out. `byUserId` is who asked (null for the phone or a rule). */
-    async giveBack(deviceId, { reason, byUserId = null, via, actor, office = null }) {
-      const now = clock();
+    async giveBack(deviceId, { reason, byUserId = null, via, actor, office = null, agoMs = 0 }) {
+      const { at: now, late } = await happenedAt(deviceId, agoMs);
       const device = await store.getDevice(deviceId);
       if (!device) throw new UserError('Device not found.');
       if (office && !offices.some((o) => o.id === office)) throw new UserError('Unknown office.');
       if (!device.holder_id) {
-        if (office) await store.setReturnOffice(deviceId, office);
+        if (office) await store.setPickedOffice(deviceId, office);
         return { device: office ? await store.getDevice(deviceId) : device, ended: null };
       }
       const ended = await store.endSession(deviceId, reason, now);
-      if (office) await store.setReturnOffice(deviceId, office);
+      if (office) await store.setPickedOffice(deviceId, office);
       const fresh = await store.getDevice(deviceId);
       const where = locationText(fresh, offices);
       const label = b(deviceLabel(fresh));
@@ -119,7 +139,7 @@ export function createService({ store, notifier = nullNotifier, offices = [], ru
       if (byUserId && byUserId !== device.holder_id) by = await store.getUser(byUserId);
       record({ action: reason === 'auto' ? 'auto_return' : 'return', device: fresh, userName: device.holder_name,
         actor: actor || (by ? by.name : VIA[via] || via),
-        detail: reason === 'auto' ? `charging at ${where}, not unlocked for ${r.autoReturnHours}h` : where }, now);
+        detail: reason === 'auto' ? `charging at ${where}, not unlocked for ${r.autoReturnHours}h` : [where, late && LATE_NOTE].filter(Boolean).join(' · ') }, now);
 
       if (reason === 'auto') {
         safe(n.log(`↩️ ${label} auto-returned from ${b(device.holder_name)} · charging at ${where}, not unlocked for ${r.autoReturnHours}h`));

@@ -127,6 +127,7 @@ On each phone (about 2 minutes):
    - allow **Display over other apps** (this is what shows the check-in screen after unlock)
    - allow notifications
    - turn off battery optimization
+   - allow **Lock the phone when returned** (device admin; it can only lock the screen). Without it, the check-in screen comes up 15 seconds after a return instead
 3. On Xiaomi/Redmi/POCO, Oppo/Realme, Vivo, OnePlus, Huawei/Honor and Samsung: in **App info**, allow **Autostart** / background activity and set battery to **Unrestricted**. These phones kill background apps otherwise.
 4. Lock and unlock the phone. You should see "Who's using this phone?".
 
@@ -157,5 +158,7 @@ On each iPhone (about 3 minutes). The app's status screen lists these steps too:
 
 - **iOS can't show anything on unlock.** Apple doesn't allow it. The widget, automations and pushes cover most cases, and `/device take` covers the rest.
 - **Android background limits.** Some Android skins still stop background services despite the settings above. If a phone goes quiet, the "hasn't reported in 3 days" message flags it.
-- **Office detection depends on the IPs in `OFFICES`.** A phone on a VPN or mobile data shows as "away from office".
+- **Office detection depends on the IPs in `OFFICES`.** Without a match (VPN, mobile data, no IPs set), the phone shows the office picked at check-in or return, which the server remembers per developer. Auto-return only trusts office Wi-Fi, never a picked office.
+- **Offline phones:** check-outs, new names and returns are saved on the phone and sent in order, with their real time, once it can reach the server. Android sends them by itself; an iPhone sends them when the app is opened, on a background refresh, or from the office Wi-Fi automation. The dashboard shows the old holder until then.
+- **Wi-Fi on a returned Android phone:** returning on the phone turns its Wi-Fi off (once the server has the return) and locks it; the next check-in turns Wi-Fi back on. Until then it can't report, so a phone left unused shows as "not seen" on the dashboard after `MISSING_DAYS`. This needs `targetSdk 28`, so the app has to be installed directly, not from the Play Store.
 - **Wiping a phone removes the app.** Reinstall and enroll again. Using the same name is fine; on Android the old record is reused automatically.

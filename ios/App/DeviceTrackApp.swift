@@ -3,6 +3,7 @@ import UIKit
 import UserNotifications
 import BackgroundTasks
 import WidgetKit
+import Network
 
 @main
 struct DeviceTrackApp: App {
@@ -43,8 +44,22 @@ final class AppModel: ObservableObject {
     @Published var showCheckIn = false
     @Published var busy = false
     @Published var error: String?
+    /// Check-outs or returns made offline, not sent yet.
+    @Published var waitingToSend = !DTStore.shared.queue.isEmpty
+    private let network = NWPathMonitor()
     /// Set by a return, so the check-in screen doesn't pop straight back up. Cleared when the app is left.
     var quietAfterReturn = false
+
+    private init() {
+        // Back online while the app is open: send what was saved.
+        network.pathUpdateHandler = { path in
+            guard path.status == .satisfied else { return }
+            Task { @MainActor in
+                if AppModel.shared.waitingToSend { await AppModel.shared.refresh() }
+            }
+        }
+        network.start(queue: .main)
+    }
 
     /// Every time the app comes to the front: refresh, and if nobody is checked in, ask who it is.
     func becameActive() async {
@@ -63,8 +78,8 @@ final class AppModel: ObservableObject {
         await run { try await Api.state() }
     }
 
-    func checkout(_ user: DTUser) async {
-        await run { try await Api.checkout(userId: user.id) }
+    func checkout(_ user: DTUser, office: String?) async {
+        await run { try await Api.checkout(userId: user.id, office: office) }
         if error == nil { showCheckIn = false }
     }
 
@@ -74,8 +89,8 @@ final class AppModel: ObservableObject {
         showCheckIn = false
     }
 
-    func addAndCheckout(name: String) async {
-        await run { try await Api.checkoutNew(name: name) }
+    func addAndCheckout(name: String, office: String?) async {
+        await run { try await Api.checkoutNew(name: name, office: office) }
         if error == nil { showCheckIn = false }
     }
 
@@ -104,6 +119,7 @@ final class AppModel: ObservableObject {
     func unenroll() {
         DTStore.shared.clear()
         state = nil
+        waitingToSend = false
         enrolled = false
         showCheckIn = false
         WidgetCenter.shared.reloadAllTimelines()
@@ -111,7 +127,10 @@ final class AppModel: ObservableObject {
 
     private func run(_ op: () async throws -> DTState) async {
         busy = true
-        defer { busy = false }
+        defer {
+            busy = false
+            waitingToSend = !DTStore.shared.queue.isEmpty
+        }
         do {
             apply(try await op())
             error = nil

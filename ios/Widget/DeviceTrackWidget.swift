@@ -21,7 +21,8 @@ struct DTProvider: TimelineProvider {
         Task {
             let enrolled = DTStore.shared.enrolled
             var state = DTStore.shared.state
-            if enrolled, let fresh = try? await Api.state() { state = fresh }
+            // While something is waiting to be sent, the phone knows better than the server. The app sends it.
+            if enrolled, DTStore.shared.queue.isEmpty, let fresh = try? await Api.state() { state = fresh }
             let entry = DTEntry(date: .now, state: state, enrolled: enrolled)
             completion(Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(15 * 60))))
         }

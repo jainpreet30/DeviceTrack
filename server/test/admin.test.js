@@ -203,3 +203,16 @@ test('phone: returning with an office keeps the phone there until office Wi-Fi s
   // Later the phone reports from office A's Wi-Fi: the network wins.
   assert.equal((await phone('/heartbeat')).json.office.id, 'A');
 });
+
+test('phone: a new developer picks an office while checking out', async () => {
+  const { token } = (await call('/enroll', { method: 'POST', key: null, body: { enrollKey: 'enroll-key', platform: 'android', name: 'Office phone' } })).json;
+  const post = async (path, body) => {
+    const r = await fetch(base + path, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: r.status, json: await r.json() };
+  };
+  assert.equal((await post('/checkout-new', { name: 'Office Newcomer', office: 'nope' })).status, 400);
+  assert.equal(await store.findUserByName('Office Newcomer'), null); // refused: nobody was added
+  const ok = await post('/checkout-new', { name: 'Office Newcomer', office: 'B' });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.json.users.find((u) => u.name === 'Office Newcomer').office, 'B');
+});

@@ -91,6 +91,10 @@ struct StatusView: View {
                         .background((held ? Color.orange : Color.green).opacity(0.14), in: Capsule())
                     Text(model.state?.holder.map { "With \($0.name)" } ?? "Nobody has it").font(.title2.bold())
                     Text(model.state?.place ?? "Office unknown").font(.subheadline).foregroundStyle(.secondary)
+                    if model.waitingToSend {
+                        Text("Offline · saved, will send when back online")
+                            .font(.footnote).foregroundStyle(.orange)
+                    }
                     HStack(spacing: 10) {
                         Button { model.askWho() } label: {
                             Text(held ? "Switch user" : "Check out").frame(maxWidth: .infinity)
@@ -172,11 +176,14 @@ private struct SetupStep: View {
 
 // MARK: - Check-in screen
 
-/// Full screen: pick your name from a searchable dropdown, or, if it isn't there, create it and
-/// check out in one tap. The field sits near the top, so the keyboard never covers it.
+/// Full screen: pick your name from a searchable dropdown, or, if it isn't there, create it. Then
+/// pick the office: the one from your last check-in is already selected. The field sits near the top, so the keyboard never covers it.
 struct CheckInView: View {
     @EnvironmentObject var model: AppModel
     @State private var selectedId: String?
+    /// A name that isn't on the server yet; added when they check out.
+    @State private var newName: String?
+    @State private var office: String?
     @State private var open = false
     @State private var search = ""
     @FocusState private var typing: Bool
@@ -186,6 +193,9 @@ struct CheckInView: View {
     /// Whoever already has the phone isn't offered again.
     private var users: [DTUser] { model.state?.otherUsers ?? [] }
     private var selected: DTUser? { users.first { $0.id == selectedId } }
+    private var offices: [DTOffice] { model.state?.offices ?? [] }
+    private var officePicked: Bool { offices.isEmpty || offices.contains { $0.id == office } }
+    private var nameChosen: Bool { selected != nil || newName != nil }
     private var holderName: String? { model.state?.holder?.name }
     private var query: String {
         String(search.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(60))
@@ -222,10 +232,13 @@ struct CheckInView: View {
                 .padding(.top, 28).padding(.bottom, 8)
             nameField
             if open { dropdown.padding(.top, 8) }
+            if !open && !offices.isEmpty { officeButtons }
 
             if !open, let error = model.error {
                 Text(error).font(.subheadline).foregroundStyle(.red).padding(.top, 12)
-            } else if !open && users.isEmpty {
+            } else if !open && nameChosen && !officePicked {
+                Text("Now pick your office.").font(.subheadline).foregroundStyle(Look.muted).padding(.top, 12)
+            } else if !open && !nameChosen && users.isEmpty {
                 Text("Couldn't load names. Check Wi-Fi, or open the list and type your name.")
                     .font(.subheadline).foregroundStyle(Look.muted).padding(.top, 12)
             }
@@ -244,8 +257,8 @@ struct CheckInView: View {
     private var nameField: some View {
         Button { setOpen(!open) } label: {
             HStack {
-                Text(selected?.name ?? "Select your name")
-                    .foregroundStyle(selected == nil ? Look.muted : Color.white)
+                Text(selected?.name ?? newName.map { "\($0)  (new)" } ?? "Select your name")
+                    .foregroundStyle(nameChosen ? Color.white : Look.muted)
                     .lineLimit(1)
                 Spacer()
                 Image(systemName: open ? "chevron.up" : "chevron.down").font(.footnote.bold()).foregroundStyle(Look.muted)
@@ -257,6 +270,28 @@ struct CheckInView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(model.busy)
+    }
+
+    /// One button per office, side by side; the chosen one is filled in.
+    private var officeButtons: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("OFFICE").font(.caption.bold()).foregroundStyle(Look.muted)
+            HStack(spacing: 10) {
+                ForEach(offices) { o in
+                    Button { office = o.id } label: {
+                        Text(o.name).font(.body.bold()).foregroundStyle(.white).lineLimit(1)
+                            .frame(maxWidth: .infinity, minHeight: 52)
+                            .background(office == o.id ? Look.accent : Look.field,
+                                        in: RoundedRectangle(cornerRadius: Look.radius))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(office == o.id ? .isSelected : [])
+                }
+            }
+        }
+        .padding(.top, 20)
         .disabled(model.busy)
     }
 
@@ -282,7 +317,7 @@ struct CheckInView: View {
                             color: user.id == selectedId ? Look.accent : Color.white) { select(user) }
                     }
                     if canCreate {
-                        row("+  Create “\(query)” and check out", color: Look.accent) { create() }
+                        row(offices.isEmpty ? "+  Create “\(query)” and check out" : "+  Create “\(query)”", color: Look.accent) { create() }
                     } else if let note {
                         Text(note).foregroundStyle(Look.muted)
                             .padding(.horizontal, 16)
@@ -309,15 +344,19 @@ struct CheckInView: View {
     private var bottomBar: some View {
         VStack(spacing: 0) {
             Button {
+                let picked = office
                 if let user = selected {
                     setOpen(false)
-                    Task { await model.checkout(user) }
+                    Task { await model.checkout(user, office: picked) }
+                } else if let name = newName {
+                    setOpen(false)
+                    Task { await model.addAndCheckout(name: name, office: picked) }
                 }
             } label: {
-                Text(model.busy && !open ? "Please wait…" : "Check out").frame(maxWidth: .infinity)
+                Text(model.busy && !open ? "Please wait…" : "Check in").frame(maxWidth: .infinity)
             }
             .buttonStyle(FilledButton())
-            .disabled(model.busy || selected == nil)
+            .disabled(model.busy || !nameChosen || !officePicked)
             Button("Just looking · 5 min") { model.snooze() }
                 .foregroundStyle(Look.muted)
                 .font(.subheadline.bold())
@@ -334,16 +373,28 @@ struct CheckInView: View {
     }
 
     private func select(_ user: DTUser) {
+        preselectOffice(user.office)
         selectedId = user.id
+        newName = nil
         setOpen(false)
+    }
+
+    /// Their last office, unless they tapped an office before choosing a name.
+    private func preselectOffice(_ remembered: String?) {
+        if nameChosen || office == nil {
+            office = offices.contains { $0.id == remembered } ? remembered : nil
+        }
     }
 
     private func create() {
         let name = query
         guard canCreate, !model.busy else { return }
+        preselectOffice(nil)
         selectedId = nil
+        newName = name
         setOpen(false)
-        Task { await model.addAndCheckout(name: name) }
+        // With offices to choose from, a new person picks theirs before checking out.
+        if offices.isEmpty { Task { await model.addAndCheckout(name: name, office: nil) } }
     }
 
     /// Done on the keyboard: pick the only match, or create the name when nobody matches.

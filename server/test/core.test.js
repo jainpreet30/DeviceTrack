@@ -240,3 +240,61 @@ test('app home shows the right button per device', async () => {
   assert.deepEqual(buttons, ['dt_take', 'dt_return', 'dt_request']);
   assert.ok(a);
 });
+
+test('office picked at check-out: shown while held, remembered per developer, can be changed', async () => {
+  const { device } = await enroll('Pixel 7');
+  await service.report(device, IP_MOBILE);
+  const officeOf = async (id) => (await service.state(device.id)).users.find((u) => u.id === id).office;
+  assert.equal(await officeOf('U1'), null); // never checked in: nothing to preselect
+
+  await service.checkout(device.id, 'U1', 'app', { office: 'A' });
+  await service.report(await store.getDevice(device.id), IP_MOBILE); // a later heartbeat keeps it
+  assert.equal((await store.getDevice(device.id)).office, 'A');
+  assert.equal(await officeOf('U1'), 'A');
+  assert.equal(await officeOf('U2'), null);
+
+  await service.checkout(device.id, 'U2', 'app', { office: 'B' });
+  assert.equal((await store.getDevice(device.id)).office, 'B');
+  await service.checkout(device.id, 'U1', 'app', { office: 'B' }); // changed their mind
+  assert.equal(await officeOf('U1'), 'B');
+
+  // Without a pick (dashboard, chat) the remembered office stays.
+  await service.giveBack(device.id, { reason: 'returned', via: 'app' });
+  await service.checkout(device.id, 'U1', 'chat');
+  assert.equal(await officeOf('U1'), 'B');
+  await assert.rejects(service.checkout(device.id, 'U2', 'app', { office: 'nope' }), /Unknown office/);
+  assert.equal((await store.getDevice(device.id)).holder_id, 'U1');
+});
+
+test('office Wi-Fi beats the picked office, and a picked office alone never auto-returns', async () => {
+  const { device } = await enroll('Pixel 8');
+  await service.report(device, IP_A);
+  await service.checkout(device.id, 'U1', 'app', { office: 'B' });
+  assert.equal((await store.getDevice(device.id)).office, 'A');
+
+  const home = (await enroll('Pixel 9')).device;
+  await service.report(home, IP_MOBILE, { charging: true });
+  await service.checkout(home.id, 'U2', 'app', { office: 'A' });
+  now = new Date(now.getTime() + hours(5));
+  await service.report(await store.getDevice(home.id), IP_MOBILE, { charging: true });
+  assert.deepEqual((await service.runRules()).autoReturned, []);
+});
+
+test('actions sent late by an offline phone keep their real time and order', async () => {
+  const { device } = await enroll('Pixel 7');
+  const t0 = now;
+  now = new Date(t0.getTime() + hours(5));
+  await service.checkout(device.id, 'U1', 'app', { office: 'A', agoMs: hours(4) });
+  assert.equal(new Date((await store.getDevice(device.id)).held_since).getTime(), t0.getTime() + hours(1));
+  await service.checkout(device.id, 'U1', 'app', { office: 'A', agoMs: hours(4) }); // sent twice: no harm
+  await service.giveBack(device.id, { reason: 'returned', via: 'app', office: 'B', agoMs: hours(2) });
+  await service.giveBack(device.id, { reason: 'returned', via: 'app', office: 'B', agoMs: hours(2) });
+  await service.checkout(device.id, 'U2', 'app', { agoMs: hours(3) }); // wrong clock: not before the return
+  const d = await store.getDevice(device.id);
+  assert.equal(d.holder_id, 'U2');
+  assert.equal(new Date(d.held_since).getTime(), t0.getTime() + hours(3));
+  await flush();
+  const events = (await store.listEvents()).filter((e) => e.device_id === device.id);
+  assert.deepEqual(events.map((e) => e.action), ['checkout', 'return', 'checkout']);
+  assert.match(events[1].detail, /Office B · saved offline/);
+});

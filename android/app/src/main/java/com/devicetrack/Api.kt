@@ -3,13 +3,18 @@ package com.devicetrack
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.os.BatteryManager
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.UUID
 
-data class DtUser(val id: String, val name: String)
+/** [office]: the office id they picked at their last check-in. */
+data class DtUser(val id: String, val name: String, val office: String? = null)
 data class DtOffice(val id: String, val name: String)
 
 data class DtState(
@@ -27,7 +32,7 @@ data class DtState(
             val arr = o.optJSONArray("users") ?: JSONArray()
             val users = (0 until arr.length()).map {
                 val u = arr.getJSONObject(it)
-                DtUser(u.getString("id"), u.getString("name"))
+                DtUser(u.getString("id"), u.getString("name"), if (u.isNull("office")) null else u.getString("office"))
             }
             return DtState(
                 deviceName = o.optJSONObject("device")?.optString("name") ?: "",
@@ -43,7 +48,32 @@ data class DtState(
     }
 }
 
+/** The server understood the request and said no. Being offline (or a broken answer) is an IOException. */
 class ApiException(val code: Int, message: String) : Exception(message)
+
+/** A check-out or return, kept on the phone until the server has it. */
+data class PendingAction(
+    val path: String,
+    val userId: String? = null,
+    val name: String? = null,
+    val office: String? = null,
+    val at: Long = System.currentTimeMillis(),
+    val id: String = UUID.randomUUID().toString(),
+) {
+    fun json(): JSONObject = JSONObject().put("path", path).putOpt("userId", userId).putOpt("name", name)
+        .putOpt("office", office).put("at", at).put("id", id)
+
+    /** What the server gets: how long ago it happened, so the phone's clock doesn't have to be right. */
+    fun body(): JSONObject = JSONObject().putOpt("userId", userId).putOpt("name", name).putOpt("office", office)
+        .put("agoMs", (System.currentTimeMillis() - at).coerceAtLeast(0))
+
+    companion object {
+        fun parse(o: JSONObject): PendingAction {
+            fun s(k: String) = if (o.isNull(k)) null else o.getString(k)
+            return PendingAction(o.getString("path"), s("userId"), s("name"), s("office"), o.getLong("at"), o.getString("id"))
+        }
+    }
+}
 
 /** Local settings and the last state the server sent (so the check-in screen can show instantly, even offline). */
 class Prefs(ctx: Context) {
@@ -61,10 +91,31 @@ class Prefs(ctx: Context) {
     var snoozeUntil: Long
         get() = sp.getLong("snoozeUntil", 0)
         set(v) = sp.edit().putLong("snoozeUntil", v).apply()
-    /** A check-in made while offline, sent when the network is back. */
-    var pendingCheckoutUser: String
-        get() = sp.getString("pendingCheckout", "") ?: ""
-        set(v) = sp.edit().putString("pendingCheckout", v).apply()
+    /** Check-outs and returns the server doesn't have yet, oldest first. */
+    var queue: List<PendingAction>
+        get() = runCatching {
+            val a = JSONArray(sp.getString(KEY_QUEUE, "[]"))
+            (0 until a.length()).map { PendingAction.parse(a.getJSONObject(it)) }
+        }.getOrDefault(emptyList())
+        set(v) {
+            sp.edit().putString(KEY_QUEUE, JSONArray(v.map { it.json() }).toString()).commit() // on disk before we go on
+        }
+    /** Why the server refused something that was saved offline, to tell the user once. */
+    var refused: String
+        get() = sp.getString("refused", "") ?: ""
+        set(v) = sp.edit().putString("refused", v).apply()
+
+    /** DeviceTrack switched Wi-Fi off after a return, so it switches it back on at the next check-in. */
+    var wifiTurnedOff: Boolean
+        get() = sp.getBoolean("wifiTurnedOff", false)
+        set(v) = sp.edit().putBoolean("wifiTurnedOff", v).apply()
+    /** Returned, but the server doesn't know yet: Wi-Fi stays on until it does. */
+    var wifiOffWhenSent: Boolean
+        get() = sp.getBoolean("wifiOffWhenSent", false)
+        set(v) = sp.edit().putBoolean("wifiOffWhenSent", v).apply()
+
+    fun listen(l: SharedPreferences.OnSharedPreferenceChangeListener) = sp.registerOnSharedPreferenceChangeListener(l)
+    fun unlisten(l: SharedPreferences.OnSharedPreferenceChangeListener) = sp.unregisterOnSharedPreferenceChangeListener(l)
 
     val enrolled: Boolean get() = serverUrl.isNotEmpty() && token.isNotEmpty()
 
@@ -72,9 +123,18 @@ class Prefs(ctx: Context) {
         stateJson.takeIf { it.isNotEmpty() }?.let { runCatching { DtState.parse(JSONObject(it)) }.getOrNull() }
 
     fun clear() = sp.edit().clear().apply()
+
+    companion object {
+        const val KEY_QUEUE = "queue"
+    }
 }
 
-/** Tiny JSON client for the DeviceTrack server. Call from a background thread. */
+/**
+ * Tiny JSON client for the DeviceTrack server. Call from a background thread.
+ *
+ * Check-outs and returns also work offline: they're saved on the phone, shown straight away, and sent
+ * in order before the next request that gets through.
+ */
 class Api(private val prefs: Prefs) {
 
     private fun call(method: String, path: String, body: JSONObject? = null, auth: Boolean = true, base: String = prefs.serverUrl): JSONObject {
@@ -94,11 +154,13 @@ class Api(private val prefs: Prefs) {
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
             if (code !in 200..299) {
+                // Only the server's own "no" counts. A Wi-Fi login page or a crashed server is like being offline.
+                val msg = runCatching { JSONObject(text).getString("error") }.getOrNull()
+                if (msg == null || (code >= 500 && auth)) throw IOException(msg ?: "Server error ($code)")
                 if (code == 401 && auth) prefs.token = "" // device was removed on the server: enroll again
-                val msg = runCatching { JSONObject(text).getString("error") }.getOrDefault("Server error ($code)")
                 throw ApiException(code, msg)
             }
-            return if (text.isBlank()) JSONObject() else JSONObject(text)
+            return try { JSONObject(text) } catch (e: JSONException) { throw IOException("Not a DeviceTrack answer", e) }
         } finally {
             conn.disconnect()
         }
@@ -121,15 +183,75 @@ class Api(private val prefs: Prefs) {
         return keep(res.getJSONObject("state"))
     }
 
-    fun state(): DtState = keep(call("GET", "/state"))
-    fun unlock(battery: Battery): DtState = keep(call("POST", "/unlock", battery.json()))
-    fun heartbeat(battery: Battery): DtState = keep(call("POST", "/heartbeat", battery.json()))
-    fun checkout(userId: String): DtState = keep(call("POST", "/checkout", JSONObject().put("userId", userId)))
+    /** Saves the action, then sends everything that's waiting. Offline: returns what the phone shows meanwhile. */
+    private fun perform(a: PendingAction): DtState = synchronized(LOCK) {
+        prefs.queue = prefs.queue + a
+        try {
+            flush(mine = a.id)
+        } catch (e: IOException) {
+            android.util.Log.d("DeviceTrack", "saved offline: ${a.path} (${e.message})")
+        }
+        prefs.state()!!
+    }
+
+    /** Sends saved actions in order. Throws IOException if still offline, ApiException if [mine] is refused. */
+    private fun flush(mine: String? = null) {
+        var refused = false
+        while (true) {
+            val a = prefs.queue.firstOrNull() ?: break
+            try {
+                keep(call("POST", a.path, a.body()))
+                prefs.queue = prefs.queue.filter { it.id != a.id }
+            } catch (e: ApiException) {
+                if (e.code == 401) throw e // removed on the server; keep them in case it's enrolled again
+                prefs.queue = prefs.queue.filter { it.id != a.id }
+                if (a.id == mine) throw e
+                prefs.refused = listOfNotNull(a.name, e.message).joinToString(": ")
+                refused = true
+            } catch (e: IOException) {
+                prefs.queue.forEach { applyLocally(it) }
+                throw e
+            }
+        }
+        if (refused) runCatching { keep(call("GET", "/state")) }
+    }
+
+    /** Updates the saved state the way the server will. */
+    private fun applyLocally(a: PendingAction) {
+        val s = prefs.stateJson.takeIf { it.isNotEmpty() }?.let { JSONObject(it) } ?: JSONObject()
+        fun list(key: String) = (s.optJSONArray(key) ?: JSONArray()).let { l -> (0 until l.length()).map { l.getJSONObject(it) } }
+        if (a.path == "/return") {
+            s.put("holder", JSONObject.NULL)
+        } else {
+            val users = list("users")
+            val user = users.find { if (a.userId != null) it.optString("id") == a.userId else it.optString("name").equals(a.name, ignoreCase = true) }
+                ?: JSONObject().put("id", a.userId ?: (NEW + a.name)).put("name", a.name ?: "?").also { s.put("users", JSONArray(users + it)) }
+            if (a.office != null) user.put("office", a.office)
+            s.put("holder", JSONObject().put("id", user.getString("id")).put("name", user.getString("name")))
+        }
+        list("offices").find { it.optString("id") == a.office }?.let { s.put("office", it) }
+        prefs.stateJson = s.toString()
+    }
+
+    fun state(): DtState = synchronized(LOCK) { flush(); keep(call("GET", "/state")) }
+    fun unlock(battery: Battery): DtState = synchronized(LOCK) { flush(); keep(call("POST", "/unlock", battery.json())) }
+    fun heartbeat(battery: Battery): DtState = synchronized(LOCK) { flush(); keep(call("POST", "/heartbeat", battery.json())) }
+    /** [officeId]: the office they're in. The server remembers it for their next check-in. */
+    fun checkout(userId: String, officeId: String? = null): DtState =
+        // Someone added while offline has no server id yet: go by name.
+        if (userId.startsWith(NEW)) checkoutNew(userId.removePrefix(NEW), officeId)
+        else perform(PendingAction("/checkout", userId = userId, office = officeId))
     /** [officeId]: where the phone is being left ("I left it in 411"), or null to not say. */
-    fun giveBack(officeId: String? = null): DtState =
-        keep(call("POST", "/return", JSONObject().apply { if (officeId != null) put("office", officeId) }))
+    fun giveBack(officeId: String? = null): DtState = perform(PendingAction("/return", office = officeId))
     /** Adds the developer if their name is new (reuses it otherwise), then checks out to them. */
-    fun checkoutNew(name: String): DtState = keep(call("POST", "/checkout-new", JSONObject().put("name", name)))
+    fun checkoutNew(name: String, officeId: String? = null): DtState =
+        perform(PendingAction("/checkout-new", name = name, office = officeId))
+
+    private companion object {
+        /** One request at a time across the app and the service, so actions are sent once and in order. */
+        val LOCK = Any()
+        const val NEW = "new:"
+    }
 }
 
 data class Battery(val level: Int?, val charging: Boolean?) {
