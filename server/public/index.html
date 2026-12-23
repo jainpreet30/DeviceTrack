@@ -106,6 +106,8 @@
   tbody tr.click:hover { background: rgba(248,250,252,.9); }
   .t-id { font-family: var(--mono); font-size: 12px; color: #475569; white-space: nowrap; }
   .t-name { font-weight: 500; white-space: nowrap; }
+  .t-name, .holder-box .big { overflow-wrap: anywhere; }
+  .clip { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .t-sub { font-size: 12px; color: var(--muted); max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .t-muted { color: var(--muted); font-size: 12px; white-space: nowrap; }
   .t-right { text-align: right; }
@@ -201,7 +203,7 @@
     <label class="f">Your name <span class="hint">shown in the activity log</span>
       <input class="input" name="user" autocomplete="name" maxlength="40" required></label>
     <label class="f">Dashboard password
-      <input class="input" name="key" type="password" autocomplete="current-password" required></label>
+      <input class="input" name="key" type="password" autocomplete="current-password" maxlength="200" required></label>
     <div class="err" id="gate-err" role="alert"></div>
     <button class="btn primary" type="submit">Open dashboard</button>
   </form>
@@ -239,7 +241,7 @@
         <div class="toolbar">
           <div class="filters">
             <div class="search"><svg><use href="#i-search"/></svg>
-              <input class="input" id="q" type="search" placeholder="Search name, model, tag or holder" aria-label="Search devices"></div>
+              <input class="input" id="q" type="search" maxlength="100" placeholder="Search name, model, tag or holder" aria-label="Search devices"></div>
             <div class="seg" id="f-office" role="group" aria-label="Office"></div>
             <div class="seg" id="f-status" role="group" aria-label="Status"></div>
             <select class="input small" id="f-platform" aria-label="Platform">
@@ -266,7 +268,7 @@
         <div class="toolbar">
           <div class="filters">
             <div class="search"><svg><use href="#i-search"/></svg>
-              <input class="input" id="dq" type="search" placeholder="Search developers" aria-label="Search developers"></div>
+              <input class="input" id="dq" type="search" maxlength="100" placeholder="Search developers" aria-label="Search developers"></div>
             <div class="seg" id="f-active" role="group" aria-label="Show"></div>
           </div>
         </div>
@@ -286,7 +288,7 @@
         <div class="toolbar">
           <div class="filters">
             <div class="search"><svg><use href="#i-search"/></svg>
-              <input class="input" id="aq" type="search" placeholder="Search device, developer or detail" aria-label="Search activity"></div>
+              <input class="input" id="aq" type="search" maxlength="100" placeholder="Search device, developer or detail" aria-label="Search activity"></div>
             <div class="seg" id="f-action" role="group" aria-label="Type"></div>
           </div>
         </div>
@@ -322,18 +324,18 @@
 <dialog id="add-device">
   <form method="dialog" id="add-device-form">
     <h2>Add a device by hand</h2>
-    <p class="sub" style="margin:0">For phones without the DeviceTrack app (for example iPhones). Phones with the app add themselves when they enroll.</p>
-    <label class="f">Name <input class="input" name="name" maxlength="120" required placeholder="Pixel 4a"></label>
+    <p class="sub" style="margin:0">For phones without the DeviceTrack app (for example iPhones and iPads). Phones with the app add themselves when they enroll.</p>
+    <label class="f">Name <input class="input" name="name" maxlength="60" required placeholder="Pixel 4a"></label>
     <div class="row2">
       <label class="f">Platform <select class="input" name="platform"><option value="android">Android</option><option value="ios">iOS</option></select></label>
-      <label class="f">OS version <input class="input" name="osVersion" maxlength="40" placeholder="14"></label>
+      <label class="f">OS version <input class="input" name="osVersion" maxlength="20" placeholder="14"></label>
     </div>
     <div class="row2">
-      <label class="f">Model <input class="input" name="model" maxlength="120" placeholder="Google Pixel 4a"></label>
-      <label class="f">Asset tag <input class="input" name="assetTag" maxlength="40" placeholder="MOB-001"></label>
+      <label class="f">Model <input class="input" name="model" maxlength="60" placeholder="Google Pixel 4a"></label>
+      <label class="f">Asset tag <input class="input" name="assetTag" maxlength="30" placeholder="MOB-001"></label>
     </div>
     <label class="f">Office <select class="input" name="office" id="add-office"></select></label>
-    <label class="f">Notes <textarea class="input" name="notes" rows="2" maxlength="500"></textarea></label>
+    <label class="f">Notes <textarea class="input" name="notes" rows="2" maxlength="300"></textarea></label>
     <div class="err" id="add-device-err" role="alert"></div>
     <div class="acts"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" value="ok">Add device</button></div>
   </form>
@@ -344,7 +346,7 @@
   <form method="dialog" id="add-dev-form">
     <h2>Add a developer</h2>
     <p class="sub" style="margin:0" id="add-dev-note"></p>
-    <label class="f">Name <input class="input" name="name" maxlength="60" required placeholder="Priya Sharma"></label>
+    <label class="f">Name <input class="input" name="name" maxlength="40" required placeholder="Priya Sharma"></label>
     <div class="err" id="add-dev-err" role="alert"></div>
     <div class="acts"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" value="ok">Add developer</button></div>
   </form>
@@ -614,7 +616,7 @@ function renderDevices() {
         <td class="t-muted">${osName(d.platform)}${d.osVersion ? ' ' + esc(d.osVersion) : ''}</td>
         <td class="nowrap">${esc(loc.text)}${loc.sub ? `<div class="t-muted">${esc(loc.sub)}</div>` : ''}</td>
         <td><span class="status st-${d.status}"><i></i>${STATUS_LABEL[d.status]}</span></td>
-        <td class="nowrap">${d.holder ? `${esc(d.holder.name)}<div class="t-muted">for ${duration(d.holder.since)}</div>` : '<span class="t-muted">\u2014</span>'}</td>
+        <td class="nowrap">${d.holder ? `<div class="clip" title="${esc(d.holder.name)}">${esc(d.holder.name)}</div><div class="t-muted">for ${duration(d.holder.since)}</div>` : '<span class="t-muted">\u2014</span>'}</td>
         <td>${batt}</td>
         <td class="t-muted" title="${d.lastSeen ? esc(new Date(d.lastSeen).toLocaleString()) : ''}">${d.tracked ? ago(d.lastSeen) : '\u2014'}</td>
         <td class="t-right"><button class="btn ghost" type="button" tabindex="-1">${d.status === 'available' ? 'Assign' : 'Manage'}</button></td>
@@ -705,7 +707,7 @@ function renderPanel(full = false) {
   const facts = `<dl class="facts">
       <dt>Location</dt><dd>${esc(loc.text)}${loc.sub ? ` <span class="t-muted">(${esc(loc.sub)})</span>` : ''}</dd>
       ${d.tracked ? `<dt>Last seen</dt><dd>${d.lastSeen ? esc(when(d.lastSeen)) : 'never'}${d.stale ? ' <span class="tag bad">not seen</span>' : ''}</dd>
-      <dt>Last unlock</dt><dd>${d.lastUnlock ? esc(when(d.lastUnlock)) : '\u2014'}</dd>
+      <dt>Last used</dt><dd>${d.lastUnlock ? esc(when(d.lastUnlock)) : '\u2014'}</dd>
       <dt>Battery</dt><dd>${d.battery == null ? '\u2014' : `${d.battery}%${d.charging ? ' (charging)' : ''}`}</dd>` : ''}
       <dt>Model</dt><dd>${esc([d.manufacturer, d.model].filter(Boolean).join(' ') || '\u2014')}</dd>
       <dt>Added</dt><dd>${esc(when(d.createdAt))}</dd>
@@ -719,13 +721,13 @@ function renderPanel(full = false) {
       <option value="">No office</option>${S.data.offices.map((o) => `<option value="${esc(o.id)}" ${(d.lastOffice?.id === o.id) ? 'selected' : ''}>${esc(o.name)}</option>`).join('')}</select></label>`;
 
   const editHtml = `<form id="p-edit" style="display:grid;gap:12px">
-      <label class="f">Name <input class="input" name="name" maxlength="120" required value="${esc(d.name)}"></label>
+      <label class="f">Name <input class="input" name="name" maxlength="60" required value="${esc(d.name)}"></label>
       <div class="row2">
-        <label class="f">Asset tag <input class="input" name="assetTag" maxlength="40" value="${esc(d.assetTag || '')}" placeholder="MOB-001"></label>
-        <label class="f">OS version <input class="input" name="osVersion" maxlength="40" value="${esc(d.osVersion || '')}"></label>
+        <label class="f">Asset tag <input class="input" name="assetTag" maxlength="30" value="${esc(d.assetTag || '')}" placeholder="MOB-001"></label>
+        <label class="f">OS version <input class="input" name="osVersion" maxlength="20" value="${esc(d.osVersion || '')}"></label>
       </div>
       ${officeField}
-      <label class="f">Notes <textarea class="input" name="notes" rows="2" maxlength="500">${esc(d.notes || '')}</textarea></label>
+      <label class="f">Notes <textarea class="input" name="notes" rows="2" maxlength="300">${esc(d.notes || '')}</textarea></label>
       <div class="inline" style="justify-content:space-between">
         <button class="btn" type="button" data-act="${d.status === 'maintenance' ? 'unmaint' : 'maint'}">${d.status === 'maintenance' ? 'Back in service' : 'Move to maintenance'}</button>
         <button class="btn primary" type="submit">Save changes</button>
@@ -838,7 +840,7 @@ $('dev-rows').addEventListener('click', async (e) => {
   const u = S.data.developers.find((x) => x.id === b.closest('tr').dataset.id);
   if (!u) return;
   if (b.dataset.act === 'rename') {
-    const name = prompt(`New name for ${u.name}`, u.name);
+    const name = prompt(`New name for ${u.name} (up to 40 characters)`, u.name);
     if (name && name.trim() && name.trim() !== u.name) {
       await act(b, () => api(`/developers/${encodeURIComponent(u.id)}`, { method: 'PATCH', body: { name: name.trim() } }), 'Renamed.');
     }

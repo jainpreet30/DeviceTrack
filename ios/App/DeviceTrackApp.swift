@@ -14,6 +14,7 @@ struct DeviceTrackApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .preferredColorScheme(.light) // one light theme on every screen
                 .environmentObject(model)
                 .onOpenURL { url in
                     if url.host == "checkin" { model.askWho() }
@@ -46,6 +47,8 @@ final class AppModel: ObservableObject {
     @Published var error: String?
     /// Check-outs or returns made offline, not sent yet.
     @Published var waitingToSend = !DTStore.shared.queue.isEmpty
+    /// Something saved offline was turned down later. Shown until they close it.
+    @Published var notice: String?
     private let network = NWPathMonitor()
     /// Set by a return, so the check-in screen doesn't pop straight back up. Cleared when the app is left.
     var quietAfterReturn = false
@@ -64,7 +67,7 @@ final class AppModel: ObservableObject {
     /// Every time the app comes to the front: refresh, and if nobody is checked in, ask who it is.
     func becameActive() async {
         guard enrolled else { return }
-        await run { try await Api.state() }
+        await run { try await Api.heartbeat(inUse: true) }
         if state?.holder == nil && !quietAfterReturn { askWho() }
     }
 
@@ -74,13 +77,14 @@ final class AppModel: ObservableObject {
         showCheckIn = true
     }
 
+    /// Only called while the app is open, or for "Still using it": both mean the phone is in use.
     func refresh() async {
-        await run { try await Api.state() }
+        await run { try await Api.heartbeat(inUse: true) }
     }
 
     func checkout(_ user: DTUser, office: String?) async {
         await run { try await Api.checkout(userId: user.id, office: office) }
-        if error == nil { showCheckIn = false }
+        if error == nil { checkedIn() }
     }
 
     /// "Just looking": close the screen, and keep automations quiet for 5 minutes.
@@ -91,12 +95,18 @@ final class AppModel: ObservableObject {
 
     func addAndCheckout(name: String, office: String?) async {
         await run { try await Api.checkoutNew(name: name, office: office) }
-        if error == nil { showCheckIn = false }
+        if error == nil { checkedIn() }
+    }
+
+    private func checkedIn() {
+        showCheckIn = false
+        LockShortcut.afterCheckIn()
     }
 
     func giveBack(office: DTOffice? = nil) async {
         quietAfterReturn = true
         await run { try await Api.giveBack(office: office?.id) }
+        if error == nil { LockShortcut.afterReturn() }
     }
 
     func enroll(server: String, key: String, name: String) async {
@@ -105,7 +115,7 @@ final class AppModel: ObservableObject {
         do {
             let s = try await Api.enroll(
                 server: server, key: key, name: name,
-                model: DeviceInfo.modelIdentifier, osVersion: UIDevice.current.systemVersion,
+                model: DT.model, osVersion: UIDevice.current.systemVersion,
                 hardwareId: DeviceInfo.hardwareId())
             apply(s)
             enrolled = true
@@ -118,7 +128,9 @@ final class AppModel: ObservableObject {
 
     func unenroll() {
         DTStore.shared.clear()
+        StillUsing.cancel()
         state = nil
+        notice = nil
         waitingToSend = false
         enrolled = false
         showCheckIn = false
@@ -130,6 +142,10 @@ final class AppModel: ObservableObject {
         defer {
             busy = false
             waitingToSend = !DTStore.shared.queue.isEmpty
+            if let why = DTStore.shared.refused {
+                DTStore.shared.refused = nil
+                notice = "The server didn't accept a saved check-in. \(why)"
+            }
         }
         do {
             apply(try await op())
@@ -145,6 +161,7 @@ final class AppModel: ObservableObject {
 
     private func apply(_ s: DTState) {
         state = s
+        StillUsing.restart(s)
         WidgetCenter.shared.reloadAllTimelines()
     }
 
@@ -164,7 +181,7 @@ final class AppModel: ObservableObject {
     nonisolated static func backgroundRefresh() async {
         scheduleBackgroundRefresh()
         guard DTStore.shared.enrolled else { return }
-        _ = try? await Api.heartbeat()
+        if let s = try? await Api.heartbeat(), s.holder == nil { StillUsing.cancel() }
         WidgetCenter.shared.reloadAllTimelines()
     }
 }
@@ -173,6 +190,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        StillUsing.register()
         if DTStore.shared.enrolled { application.registerForRemoteNotifications() }
         return true
     }
@@ -191,11 +209,16 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         print("Push registration failed: \(error.localizedDescription)")
     }
 
-    // Tapping "Who's using this iPhone?" opens the check-in sheet.
+    // Tapping "Who's using this iPhone?" opens the check-in sheet. "Still using it?" keeps the phone checked out.
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
-        Task { @MainActor in AppModel.shared.askWho() }
-        completionHandler()
+        let stillUsing = response.notification.request.identifier == StillUsing.id
+        Task { @MainActor in
+            if stillUsing { await AppModel.shared.refresh() }
+            // Answered too late, so it was returned already: ask who has it.
+            if !stillUsing || AppModel.shared.state?.holder == nil { AppModel.shared.askWho() }
+            completionHandler()
+        }
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
@@ -205,15 +228,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 }
 
 enum DeviceInfo {
-    /// e.g. "iPhone15,2"
-    static var modelIdentifier: String {
-        var info = utsname()
-        uname(&info)
-        return withUnsafeBytes(of: &info.machine) { raw in
-            String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
-        }
-    }
-
     /// A random ID kept in the Keychain, which survives deleting and reinstalling the app,
     /// so a reinstalled phone keeps its record and history on the server.
     static func hardwareId() -> String {

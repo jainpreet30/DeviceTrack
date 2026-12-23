@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import express from 'express';
 import { officeForIp } from './offices.js';
 import { UserError } from './service.js';
+import { MAX, limited, personName } from './limits.js';
 
 const PLATFORMS = new Set(['android', 'ios']);
 const str = (v, max = 120) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -30,7 +31,8 @@ export function createApiRouter({ store, service, config }) {
     if (!safeEqual(str(b.enrollKey, 200), config.enrollKey)) return res.status(403).json({ error: 'Wrong enrollment key.' });
     const platform = str(b.platform).toLowerCase();
     if (!PLATFORMS.has(platform)) return res.status(400).json({ error: 'platform must be android or ios.' });
-    const name = str(b.name) || [str(b.manufacturer), str(b.model)].filter(Boolean).join(' ') || 'Unnamed device';
+    const name = limited(b.name, 'Device name', MAX.deviceName)
+      || [str(b.manufacturer), str(b.model)].filter(Boolean).join(' ').slice(0, MAX.deviceName) || 'Unnamed device';
     const { device, token } = await store.enrollDevice({
       name, platform, model: str(b.model), manufacturer: str(b.manufacturer),
       osVersion: str(b.osVersion, 40), hardwareId: str(b.hardwareId, 200),
@@ -54,6 +56,7 @@ export function createApiRouter({ store, service, config }) {
     battery: Number.isInteger(b.battery) ? b.battery : undefined,
     charging: typeof b.charging === 'boolean' ? b.charging : undefined,
     trigger: str(b.trigger, 40) || undefined,
+    unlock: b.inUse === true, // unlocked with the screen on right now
   });
 
   /** "I'm in …" at check-out, "I left it in …" at return: chosen on the phone, optional. */
@@ -80,7 +83,7 @@ export function createApiRouter({ store, service, config }) {
 
   router.post('/checkout', async (req, res) => {
     await service.report(req.device, req.ip);
-    await service.checkout(req.device.id, str(req.body?.userId, 40), 'app', { office: pickedOffice(req), agoMs: agoMs(req) });
+    await service.checkout(req.device.id, str(req.body?.userId, MAX.id), 'app', { office: pickedOffice(req), agoMs: agoMs(req) });
     res.json(await service.state(req.device.id));
   });
 
@@ -89,7 +92,7 @@ export function createApiRouter({ store, service, config }) {
    * same name) and checks the phone out to them. The dashboard picks it up on its next poll.
    */
   router.post('/checkout-new', async (req, res) => {
-    const name = str(req.body?.name, 60).replace(/\s+/g, ' ');
+    const name = str(req.body?.name, 200).replace(/\s+/g, ' ');
     if (name.length < 2) throw new UserError('Please enter your name.');
     const office = pickedOffice(req);
     if (office && !config.offices.some((o) => o.id === office)) throw new UserError('Unknown office.'); // before adding anyone
@@ -97,6 +100,7 @@ export function createApiRouter({ store, service, config }) {
     let user = await store.findUserByName(name);
     if (user && !user.active) throw new UserError(`“${user.name}” was turned off on the dashboard. Ask an admin to turn it back on.`);
     if (!user) {
+      personName(name, 'Your name'); // only for new people: longer names from before keep working
       user = await store.addManualUser(name);
       await store.logEvent({ action: 'developer', device: req.device, userName: user.name, actor: 'phone', detail: 'added from the phone' });
     }
@@ -106,7 +110,11 @@ export function createApiRouter({ store, service, config }) {
 
   router.post('/return', async (req, res) => {
     await service.report(req.device, req.ip);
-    await service.giveBack(req.device.id, { reason: 'returned', via: 'app', office: pickedOffice(req), agoMs: agoMs(req) });
+    // "idle": the phone returned itself because nobody used it. It says who it thinks has it.
+    const idle = req.body?.reason === 'idle';
+    await service.giveBack(req.device.id, { reason: idle ? 'idle' : 'returned', via: idle ? 'rule' : 'app',
+      expect: idle ? { id: str(req.body.userId, MAX.id), name: str(req.body.name, 200) } : null,
+      office: pickedOffice(req), agoMs: agoMs(req) });
     res.json(await service.state(req.device.id));
   });
 
@@ -119,7 +127,7 @@ export function createApiRouter({ store, service, config }) {
   });
 
   router.post('/rename', async (req, res) => {
-    const name = str(req.body?.name);
+    const name = limited(req.body?.name, 'Device name', MAX.deviceName, req.device.name);
     if (!name) return res.status(400).json({ error: 'name is required.' });
     await store.renameDevice(req.device.id, name);
     service.changed();

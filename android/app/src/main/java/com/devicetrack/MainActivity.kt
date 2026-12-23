@@ -12,6 +12,8 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.InputType
+import android.text.format.DateFormat
+import android.text.format.DateUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -20,6 +22,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import java.util.Date
 import kotlin.concurrent.thread
 
 /**
@@ -36,6 +39,7 @@ class MainActivity : Activity() {
     private lateinit var prefs: Prefs
     private lateinit var api: Api
     private lateinit var content: LinearLayout
+    private var returning: ReturnScreen? = null
     private val checkIn by lazy {
         CheckInOverlay(
             this, activity = this,
@@ -65,8 +69,7 @@ class MainActivity : Activity() {
         window.statusBarColor = Ui.BG
         window.navigationBarColor = Ui.BG
         @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
-            (if (Build.VERSION.SDK_INT >= 27) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0)
+        window.decorView.systemUiVisibility = Ui.LIGHT_BARS
         setContentView(scroll)
         if (prefs.enrolled) TrackerService.start(this)
     }
@@ -113,10 +116,10 @@ class MainActivity : Activity() {
         text("Set up this phone", size = 24f, bold = true)
         val c = card()
         text("Ask whoever runs DeviceTrack for the server address and enrollment key.", size = 14f, color = Ui.INK_MUTED, into = c)
-        val server = field(c, "Server URL", prefs.serverUrl, InputType.TYPE_TEXT_VARIATION_URI)
-        val key = field(c, "Enrollment key", "", InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        val server = field(c, "Server URL", prefs.serverUrl, InputType.TYPE_TEXT_VARIATION_URI, Limits.OTHER)
+        val key = field(c, "Enrollment key", "", InputType.TYPE_TEXT_VARIATION_PASSWORD, Limits.OTHER)
         val defaultName = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}".trim()
-        val name = field(c, "Device name", defaultName, InputType.TYPE_TEXT_FLAG_CAP_WORDS)
+        val name = field(c, "Device name", defaultName.take(Limits.DEVICE), InputType.TYPE_TEXT_FLAG_CAP_WORDS, Limits.DEVICE)
         val status = text("", size = 13f, color = Ui.INK_MUTED, into = c)
         button("Enroll this phone", into = c, top = 8) {
             val url = server.text.toString().trim().let { if (it.startsWith("http")) it else "https://$it" }
@@ -157,8 +160,7 @@ class MainActivity : Activity() {
             background = Ui.shape(this@MainActivity, (color and 0x00FFFFFF) or 0x1F000000, radius = 99)
             setPadding(dp(10), dp(3), dp(10), dp(3))
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        text(if (held) "With ${s?.holderName}" else "Nobody has it", size = 20f, bold = true, into = c, top = 8)
-        text(s?.officeName ?: "Office unknown", size = 14f, color = Ui.INK_MUTED, into = c)
+        c.addView(holderRow(s), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) })
         if (prefs.queue.isNotEmpty()) text("Offline · saved, will send when back online", size = 13f, color = Ui.AMBER, into = c, top = 6)
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         c.addView(actions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) })
@@ -205,7 +207,7 @@ class MainActivity : Activity() {
             setSingleLine()
             ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        foot.addView(Ui.link(this, "Unenroll", 0xFFDC2626.toInt()).apply { textSize = 13f }.also { it.setOnClickListener {
+        foot.addView(Ui.link(this, "Unenroll", Ui.ERROR).apply { textSize = 13f }.also { it.setOnClickListener {
             AlertDialog.Builder(this)
                 .setMessage("Remove this phone's DeviceTrack setup? You can enroll it again later.")
                 .setPositiveButton("Unenroll") { _, _ ->
@@ -233,17 +235,17 @@ class MainActivity : Activity() {
     /** Ask which office the phone is being left in, then return it. */
     private fun returnDevice(fromNotification: Boolean = false) {
         val done = { if (fromNotification) finish() }
+        if (returning?.isShowing == true) return
         val offices = prefs.state()?.offices.orEmpty()
         if (offices.isEmpty()) {
             act(onDone = done) { api.giveBack() }
             return
         }
-        AlertDialog.Builder(this)
-            .setTitle("Where are you leaving it?")
-            .setItems(offices.map { it.name }.toTypedArray()) { _, i -> act(onDone = done) { api.giveBack(offices[i].id) } }
-            .setNegativeButton("Cancel") { _, _ -> done() }
-            .setOnCancelListener { done() }
-            .show()
+        returning = ReturnScreen(
+            this,
+            onReturn = { office -> act(onDone = done) { api.giveBack(office) } },
+            onCancel = done,
+        ).also { it.show(prefs.state()!!) }
     }
 
     /** Check out / Switch user: the same screen as after unlock, opened inside the app. */
@@ -292,6 +294,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         checkIn.dismiss()
+        returning?.dismiss()
         super.onDestroy()
     }
 
@@ -302,6 +305,7 @@ class MainActivity : Activity() {
             runOnUiThread {
                 TrackerService.start(this, TrackerService.ACTION_REFRESH)
                 r.onSuccess { s ->
+                    returning?.dismiss()
                     render()
                     if (s.holderId == null) {
                         Toast.makeText(this, "Returned${s.officeName?.let { " · $it" } ?: ""}${savedNote()}", Toast.LENGTH_SHORT).show()
@@ -310,11 +314,50 @@ class MainActivity : Activity() {
                     onDone()
                 }.onFailure {
                     render()
+                    if (returning?.isShowing == true && prefs.enrolled) {
+                        returning?.showError("Couldn't return it: ${it.message}")
+                        return@onFailure
+                    }
+                    returning?.dismiss()
                     AlertDialog.Builder(this).setMessage("Didn't work: ${it.message}").setPositiveButton("OK", null).show()
                 }
             }
         }
     }
+
+    /** Who has it, at a glance: a big initials circle, the name, then the office and since when. */
+    private fun holderRow(s: DtState?): LinearLayout {
+        val name = s?.holderName
+        val letters = name?.split(" ")?.mapNotNull { word -> word.firstOrNull { it.isLetterOrDigit() } }.orEmpty() // skips emoji
+        val initials = when {
+            name == null -> "✓"
+            letters.isEmpty() -> "?"
+            else -> listOf(letters.first(), letters.last()).take(letters.size).joinToString("").uppercase()
+        }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        row.addView(TextView(this).apply {
+            text = initials
+            textSize = 24f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Ui.WHITE)
+            background = Ui.shape(this@MainActivity, if (name != null) Ui.ACCENT else Ui.GREEN, radius = 99)
+        }, LinearLayout.LayoutParams(dp(60), dp(60)))
+        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(14) })
+        text(name ?: "Free to use", size = 26f, bold = true, into = texts).apply {
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        text(listOfNotNull(s?.officeName ?: "Office unknown", s?.holderSince?.let { "since ${shortTime(it)}" }).joinToString("  ·  "),
+            size = 15f, color = Ui.INK_MUTED, into = texts)
+        return row
+    }
+
+    /** "4:39 PM" today, "22 Dec" before that. */
+    private fun shortTime(at: Long): String =
+        if (DateUtils.isToday(at)) DateFormat.getTimeFormat(this).format(Date(at))
+        else DateUtils.formatDateTime(this, at, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH or DateUtils.FORMAT_NO_YEAR)
 
     // ---------- tiny view helpers ----------
 
@@ -337,8 +380,9 @@ class MainActivity : Activity() {
             into.addView(this)
         }
 
-    private fun field(into: ViewGroup, hint: String, value: String, type: Int) = EditText(this).apply {
+    private fun field(into: ViewGroup, hint: String, value: String, type: Int, max: Int) = EditText(this).apply {
         this.hint = hint
+        filters = arrayOf(android.text.InputFilter.LengthFilter(max))
         setText(value)
         textSize = 15f
         inputType = InputType.TYPE_CLASS_TEXT or type
@@ -353,7 +397,7 @@ class MainActivity : Activity() {
     private fun button(
         label: String, into: ViewGroup = content, filled: Boolean = true,
         weight: Float = 0f, left: Int = 0, top: Int = 0, onClick: () -> Unit,
-    ) = Ui.button(this, label, filled = filled, dark = false).apply {
+    ) = Ui.button(this, label, filled = filled).apply {
         setOnClickListener { onClick() }
         val w = if (weight > 0f) 0 else ViewGroup.LayoutParams.MATCH_PARENT
         into.addView(this, LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.WRAP_CONTENT, weight).apply {

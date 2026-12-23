@@ -11,6 +11,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.time.Instant
 import java.util.UUID
 
 /** [office]: the office id they picked at their last check-in. */
@@ -21,9 +22,16 @@ data class DtState(
     val deviceName: String,
     val holderId: String?,
     val holderName: String?,
+    /** When they checked in (epoch ms). */
+    val holderSince: Long?,
+    val officeId: String?,
     val officeName: String?,
     val users: List<DtUser>,
     val offices: List<DtOffice> = emptyList(),
+    /** Not used for this long: the phone returns itself. 0 = never. Set on the server (AUTO_RETURN_HOURS). */
+    val autoReturnMs: Long = 0,
+    /** Who returned it last. Preselected at the next check-in. */
+    val lastHolderId: String? = null,
 ) {
     companion object {
         fun parse(o: JSONObject): DtState {
@@ -38,14 +46,29 @@ data class DtState(
                 deviceName = o.optJSONObject("device")?.optString("name") ?: "",
                 holderId = holder?.optString("id")?.takeIf { it.isNotEmpty() },
                 holderName = holder?.optString("name")?.takeIf { it.isNotEmpty() },
+                holderSince = holder?.optString("since")?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() },
+                officeId = office?.optString("id")?.takeIf { it.isNotEmpty() },
                 officeName = office?.optString("name")?.takeIf { it.isNotEmpty() },
                 users = users,
                 offices = o.optJSONArray("offices")?.let { a ->
                     (0 until a.length()).map { DtOffice(a.getJSONObject(it).getString("id"), a.getJSONObject(it).getString("name")) }
                 } ?: emptyList(),
+                autoReturnMs = (o.optDouble("autoReturnHours", 2.0) * 3600_000).toLong(),
+                lastHolderId = if (o.isNull("lastHolderId")) null else o.getString("lastHolderId"),
             )
         }
     }
+}
+
+/** Longest text per field: the same numbers as the server (server/src/limits.js). */
+object Limits {
+    const val PERSON = 40
+    const val DEVICE = 60
+    const val OTHER = 200
+
+    /** Letters in any language, numbers, spaces and . ' ( ) - but no emoji or symbols. Same rule as the server. */
+    fun validName(s: String) = NAME.matches(s) && s.any { it.isLetter() }
+    private val NAME = Regex("[\\p{L}\\p{M}\\p{N} .'’()-]+")
 }
 
 /** The server understood the request and said no. Being offline (or a broken answer) is an IOException. */
@@ -57,20 +80,22 @@ data class PendingAction(
     val userId: String? = null,
     val name: String? = null,
     val office: String? = null,
+    /** "idle": nobody used the phone, so it returned itself. */
+    val reason: String? = null,
     val at: Long = System.currentTimeMillis(),
     val id: String = UUID.randomUUID().toString(),
 ) {
     fun json(): JSONObject = JSONObject().put("path", path).putOpt("userId", userId).putOpt("name", name)
-        .putOpt("office", office).put("at", at).put("id", id)
+        .putOpt("office", office).putOpt("reason", reason).put("at", at).put("id", id)
 
     /** What the server gets: how long ago it happened, so the phone's clock doesn't have to be right. */
     fun body(): JSONObject = JSONObject().putOpt("userId", userId).putOpt("name", name).putOpt("office", office)
-        .put("agoMs", (System.currentTimeMillis() - at).coerceAtLeast(0))
+        .putOpt("reason", reason).put("agoMs", (System.currentTimeMillis() - at).coerceAtLeast(0))
 
     companion object {
         fun parse(o: JSONObject): PendingAction {
             fun s(k: String) = if (o.isNull(k)) null else o.getString(k)
-            return PendingAction(o.getString("path"), s("userId"), s("name"), s("office"), o.getLong("at"), o.getString("id"))
+            return PendingAction(o.getString("path"), s("userId"), s("name"), s("office"), s("reason"), o.getLong("at"), o.getString("id"))
         }
     }
 }
@@ -221,13 +246,15 @@ class Api(private val prefs: Prefs) {
         val s = prefs.stateJson.takeIf { it.isNotEmpty() }?.let { JSONObject(it) } ?: JSONObject()
         fun list(key: String) = (s.optJSONArray(key) ?: JSONArray()).let { l -> (0 until l.length()).map { l.getJSONObject(it) } }
         if (a.path == "/return") {
+            s.optJSONObject("holder")?.let { s.put("lastHolderId", it.optString("id")) }
             s.put("holder", JSONObject.NULL)
         } else {
             val users = list("users")
             val user = users.find { if (a.userId != null) it.optString("id") == a.userId else it.optString("name").equals(a.name, ignoreCase = true) }
                 ?: JSONObject().put("id", a.userId ?: (NEW + a.name)).put("name", a.name ?: "?").also { s.put("users", JSONArray(users + it)) }
             if (a.office != null) user.put("office", a.office)
-            s.put("holder", JSONObject().put("id", user.getString("id")).put("name", user.getString("name")))
+            s.put("holder", JSONObject().put("id", user.getString("id")).put("name", user.getString("name"))
+                .put("since", Instant.ofEpochMilli(a.at).toString()))
         }
         list("offices").find { it.optString("id") == a.office }?.let { s.put("office", it) }
         prefs.stateJson = s.toString()
@@ -235,7 +262,8 @@ class Api(private val prefs: Prefs) {
 
     fun state(): DtState = synchronized(LOCK) { flush(); keep(call("GET", "/state")) }
     fun unlock(battery: Battery): DtState = synchronized(LOCK) { flush(); keep(call("POST", "/unlock", battery.json())) }
-    fun heartbeat(battery: Battery): DtState = synchronized(LOCK) { flush(); keep(call("POST", "/heartbeat", battery.json())) }
+    fun heartbeat(battery: Battery, inUse: Boolean = false): DtState =
+        synchronized(LOCK) { flush(); keep(call("POST", "/heartbeat", battery.json().put("inUse", inUse))) }
     /** [officeId]: the office they're in. The server remembers it for their next check-in. */
     fun checkout(userId: String, officeId: String? = null): DtState =
         // Someone added while offline has no server id yet: go by name.
@@ -243,6 +271,10 @@ class Api(private val prefs: Prefs) {
         else perform(PendingAction("/checkout", userId = userId, office = officeId))
     /** [officeId]: where the phone is being left ("I left it in 411"), or null to not say. */
     fun giveBack(officeId: String? = null): DtState = perform(PendingAction("/return", office = officeId))
+    /** Nobody used it for hours. Names the holder, so the server ignores it if someone else has the phone by then. */
+    fun giveBackIdle(holderId: String): DtState = perform(
+        if (holderId.startsWith(NEW)) PendingAction("/return", name = holderId.removePrefix(NEW), reason = "idle")
+        else PendingAction("/return", userId = holderId, reason = "idle"))
     /** Adds the developer if their name is new (reuses it otherwise), then checks out to them. */
     fun checkoutNew(name: String, officeId: String? = null): DtState =
         perform(PendingAction("/checkout-new", name = name, office = officeId))

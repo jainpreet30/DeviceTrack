@@ -14,7 +14,7 @@ export class UserError extends Error {}
 export const nullNotifier = { log: async () => {}, dm: async () => {}, push: async () => false, changed: async () => {} };
 
 export function createService({ store, notifier = nullNotifier, offices = [], rules = {}, fmt = slackDialect, clock = () => new Date() }) {
-  const r = { autoReturnHours: 3, remindAfterHours: 48, missingDays: 3, pushCooldownMinutes: 60, ...rules };
+  const r = { autoReturnHours: 2, remindAfterHours: 48, missingDays: 3, pushCooldownMinutes: 60, ...rules };
   const n = { ...nullNotifier, ...notifier };
   const b = fmt.b;
 
@@ -49,8 +49,10 @@ export function createService({ store, notifier = nullNotifier, offices = [], ru
         device: { id: d.id, name: d.name, platform: d.platform },
         holder: d.holder_id ? { id: d.holder_id, name: d.holder_name, since: d.held_since } : null,
         office: d.office ? { id: d.office, name: officeName(offices, d.office) } : null,
+        lastHolderId: await store.lastHolderId(deviceId), // preselected at the next check-in
         users: await store.listActiveUsers(),
         offices: offices.map((o) => ({ id: o.id, name: o.name })), // picked from at check-in and return
+        autoReturnHours: r.autoReturnHours, // the phone returns itself after this long without use
         serverTime: clock(),
       };
     },
@@ -80,7 +82,7 @@ export function createService({ store, notifier = nullNotifier, offices = [], ru
         if (!last || now - last > r.pushCooldownMinutes * 60 * 1000) {
           await store.markPushed(fresh.id, now);
           safe(n.push(fresh, {
-            title: "Who's using this iPhone?",
+            title: `Who's using this ${/^ipad/i.test(fresh.model ?? '') ? 'iPad' : 'iPhone'}?`,
             body: `${fresh.name} isn't checked out. Tap to check in.`,
           }));
         }
@@ -121,10 +123,15 @@ export function createService({ store, notifier = nullNotifier, offices = [], ru
     },
 
     /** End the current check-out. `byUserId` is who asked (null for the phone or a rule). */
-    async giveBack(deviceId, { reason, byUserId = null, via, actor, office = null, agoMs = 0 }) {
+    async giveBack(deviceId, { reason, byUserId = null, via, actor, office = null, agoMs = 0, expect = null }) {
       const { at: now, late } = await happenedAt(deviceId, agoMs);
       const device = await store.getDevice(deviceId);
       if (!device) throw new UserError('Device not found.');
+      if (expect && device.holder_id) {
+        // Sent late, or from an old picture of who has it: someone took the phone since, so leave them be.
+        const same = expect.id ? expect.id === device.holder_id : expect.name.toLowerCase() === device.holder_name.toLowerCase();
+        if (!same || new Date(device.held_since) > new Date(clock() - agoMs)) return { device, ended: null };
+      }
       if (office && !offices.some((o) => o.id === office)) throw new UserError('Unknown office.');
       if (!device.holder_id) {
         if (office) await store.setPickedOffice(deviceId, office);
@@ -137,13 +144,15 @@ export function createService({ store, notifier = nullNotifier, offices = [], ru
       const label = b(deviceLabel(fresh));
       let by = null;
       if (byUserId && byUserId !== device.holder_id) by = await store.getUser(byUserId);
-      record({ action: reason === 'auto' ? 'auto_return' : 'return', device: fresh, userName: device.holder_name,
+      const auto = reason === 'auto' || reason === 'idle';
+      const why = reason === 'idle' ? `not used for ${r.autoReturnHours}h` : `charging at ${where}, not unlocked for ${r.autoReturnHours}h`;
+      record({ action: auto ? 'auto_return' : 'return', device: fresh, userName: device.holder_name,
         actor: actor || (by ? by.name : VIA[via] || via),
-        detail: reason === 'auto' ? `charging at ${where}, not unlocked for ${r.autoReturnHours}h` : [where, late && LATE_NOTE].filter(Boolean).join(' · ') }, now);
+        detail: [auto ? why : where, late && LATE_NOTE].filter(Boolean).join(' · ') }, now);
 
-      if (reason === 'auto') {
-        safe(n.log(`↩️ ${label} auto-returned from ${b(device.holder_name)} · charging at ${where}, not unlocked for ${r.autoReturnHours}h`));
-        safe(n.dm(device.holder_id, `↩️ ${label} was marked as returned: it has been charging at ${where} without being unlocked for ${r.autoReturnHours}h. If you still have it, run \`/device take #${fresh.id}\`.`));
+      if (auto) {
+        safe(n.log(`↩️ ${label} auto-returned from ${b(device.holder_name)} · ${why}`));
+        safe(n.dm(device.holder_id, `↩️ ${label} was marked as returned: ${why}. If you still have it, run \`/device take #${fresh.id}\`.`));
       } else {
         safe(n.log(`↩️ ${label} returned by ${b(device.holder_name)} · ${where} · via ${via}`));
         if (byUserId && byUserId !== device.holder_id) {
@@ -162,8 +171,9 @@ export function createService({ store, notifier = nullNotifier, offices = [], ru
       const now = clock();
       const done = { autoReturned: [], reminded: [], missing: [] };
 
-      for (const { id } of await store.autoReturnCandidates(now, r.autoReturnHours)) {
-        await service.giveBack(id, { reason: 'auto', via: 'rule' });
+      const unused = r.autoReturnHours > 0 ? await store.autoReturnCandidates(now, r.autoReturnHours) : [];
+      for (const { id, platform } of unused) {
+        await service.giveBack(id, { reason: platform === 'ios' ? 'idle' : 'auto', via: 'rule' });
         done.autoReturned.push(id);
       }
 

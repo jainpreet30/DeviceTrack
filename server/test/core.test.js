@@ -298,3 +298,50 @@ test('actions sent late by an offline phone keep their real time and order', asy
   assert.deepEqual(events.map((e) => e.action), ['checkout', 'return', 'checkout']);
   assert.match(events[1].detail, /Office B · saved offline/);
 });
+
+test('a phone nobody used returns itself, unless someone else has it by then', async () => {
+  const { device } = await enroll('Pixel 9');
+  await service.checkout(device.id, 'U1', 'app');
+  assert.equal((await service.state(device.id)).autoReturnHours, 3); // the phone counts, using this
+  now = new Date(now.getTime() + hours(3));
+  const idle = (expect, agoMs = 0) => service.giveBack(device.id, { reason: 'idle', via: 'rule', expect, agoMs });
+
+  await idle({ id: 'U2', name: '' }); // the phone's picture was out of date
+  assert.equal((await service.state(device.id)).holder.id, 'U1');
+  await idle({ id: 'U1', name: '' });
+  assert.equal((await service.state(device.id)).holder, null);
+  await flush();
+  assert.ok(sent.some((m) => m.kind === 'dm' && m.to === 'U1' && m.text.includes('not used for 3h')));
+
+  // Taken again (from the dashboard) before the phone could send its return: that check-out stays.
+  await service.checkout(device.id, 'U1', 'app');
+  now = new Date(now.getTime() + hours(1));
+  await idle({ id: 'U1', name: '' }, hours(2));
+  assert.equal((await service.state(device.id)).holder.id, 'U1');
+});
+
+test('state says who returned the phone last, to preselect at the next check-in', async () => {
+  const { device } = await enroll('Pixel 10');
+  const last = async () => (await service.state(device.id)).lastHolderId;
+  assert.equal(await last(), null);
+  for (const u of ['U1', 'U2']) {
+    await service.checkout(device.id, u, 'app');
+    now = new Date(now.getTime() + hours(1));
+  }
+  await service.giveBack(device.id, { reason: 'returned', via: 'app' });
+  assert.equal(await last(), 'U2');
+});
+
+test('rule: an iPhone or iPad with no sign of use is returned, others are left alone', async () => {
+  const { device: used } = await enroll('iPad Air', 'ios');
+  const { device: idle } = await enroll('iPhone 15', 'ios');
+  const { device: oldApp } = await enroll('iPhone 12', 'ios'); // never reports use
+  for (const d of [used, idle]) await service.report(d, IP_MOBILE, { unlock: true });
+  for (const d of [used, idle, oldApp]) await service.checkout(d.id, 'U1', 'app');
+  now = new Date(now.getTime() + hours(2));
+  await service.report(used, IP_MOBILE, { unlock: true }); // "Still using it"
+  await service.report(idle, IP_MOBILE); // a background refresh isn't use
+  now = new Date(now.getTime() + hours(1.5));
+  assert.deepEqual((await service.runRules()).autoReturned, [idle.id]);
+  assert.equal((await service.state(used.id)).holder.id, 'U1');
+});

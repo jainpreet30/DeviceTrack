@@ -37,11 +37,15 @@ object ScreenLock {
         val main = Handler(Looper.getMainLooper())
         main.postDelayed({
             runCatching { ctx.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            runCatching { ctx.getSystemService(ActivityManager::class.java).appTasks.forEach { it.finishAndRemoveTask() } }
+            closeApp(ctx)
             WifiSwitch.returned(ctx)
             // Let the home screen come up before the screen goes off.
             main.postDelayed({ if (allowed(ctx)) runCatching { dpm(ctx).lockNow() } }, 500)
         }, 1000)
+    }
+
+    fun closeApp(ctx: Context) {
+        runCatching { ctx.getSystemService(ActivityManager::class.java).appTasks.forEach { it.finishAndRemoveTask() } }
     }
 
     fun release(ctx: Context) {

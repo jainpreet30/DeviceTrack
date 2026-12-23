@@ -216,3 +216,31 @@ test('phone: a new developer picks an office while checking out', async () => {
   assert.equal(ok.status, 200);
   assert.equal(ok.json.users.find((u) => u.name === 'Office Newcomer').office, 'B');
 });
+
+test('names: too long is refused, and people with long names from before can still be picked', async () => {
+  const { token } = (await call('/enroll', { method: 'POST', key: null, body: { enrollKey: 'enroll-key', platform: 'android', name: 'Limits phone' } })).json;
+  const post = async (path, body) => {
+    const r = await fetch(base + path, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: r.status, json: await r.json() };
+  };
+  // Added when names could be 60 long: the id is longer than 40, which used to be cut short ("Unknown developer").
+  const long = 'Someone With A Really Very Long Name That Goes On And On';
+  const id = 'dev-someone-with-a-really-very-long-name-that-goes-on-and-on';
+  await store.seedManualUsers([{ id, name: long }]);
+  const picked = await post('/checkout', { userId: id });
+  assert.equal(picked.status, 200);
+  assert.equal(picked.json.holder.name, long);
+  assert.equal((await post('/checkout-new', { name: long })).status, 200); // reused, not refused
+
+  const tooLong = await post('/checkout-new', { name: 'x'.repeat(41) });
+  assert.equal(tooLong.status, 400);
+  assert.match(tooLong.json.error, /up to 40 characters/);
+  for (const bad of ['😊Tester', '<b>Bob</b>', '1234']) assert.equal((await post('/checkout-new', { name: bad })).status, 400, bad);
+  for (const good of ["Renée O'Brien-Smith", 'प्रीति शर्मा', 'QA 2 (Night)']) assert.equal((await post('/checkout-new', { name: good })).status, 200, good);
+  const exact = await post('/checkout-new', { name: 'Y'.repeat(40) });
+  assert.equal(exact.json.holder.name, 'Y'.repeat(40));
+
+  assert.equal((await call('/admin/developers', { method: 'POST', body: { name: 'x'.repeat(41) } })).status, 400);
+  assert.equal((await call('/admin/devices', { method: 'POST', body: { name: 'x'.repeat(61), platform: 'ios' } })).status, 400);
+  assert.equal((await call(`/admin/developers/${id}`, { method: 'PATCH', body: { name: long, active: true } })).status, 200); // unchanged long name is fine
+});

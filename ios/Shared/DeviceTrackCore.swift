@@ -6,6 +6,31 @@ enum DT {
     static let appGroup: String =
         (Bundle.main.object(forInfoDictionaryKey: "DTAppGroup") as? String) ?? "group.com.example.devicetrack"
     static var defaults: UserDefaults { UserDefaults(suiteName: appGroup) ?? .standard }
+
+    /// e.g. "iPhone15,2" or "iPad13,4"
+    static let model: String = {
+        if let simulated = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] { return simulated }
+        var info = utsname()
+        uname(&info)
+        return withUnsafeBytes(of: &info.machine) { raw in
+            String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+        }
+    }()
+    /// "iPhone" or "iPad", for the texts.
+    static let kind = model.hasPrefix("iPad") ? "iPad" : "iPhone"
+}
+
+/// Longest text per field: the same numbers as the server (server/src/limits.js).
+enum DTLimits {
+    static let person = 40
+    static let device = 60
+    static let other = 200
+
+    /// Letters in any language, numbers, spaces and . ' ( ) - but no emoji or symbols. Same rule as the server.
+    static func validName(_ s: String) -> Bool {
+        let allowed = CharacterSet.letters.union(.decimalDigits).union(CharacterSet(charactersIn: " .'’()-"))
+        return s.unicodeScalars.allSatisfy(allowed.contains) && s.contains(where: \.isLetter)
+    }
 }
 
 // MARK: - Models (mirror the server's JSON)
@@ -20,6 +45,29 @@ struct DTUser: Codable, Identifiable, Hashable {
 struct DTHolder: Codable {
     let id: String
     let name: String
+    /// When they checked in, as the server sends it (ISO 8601).
+    let since: String?
+
+    static let dates: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
+    /// "4:39 PM" today, "22 Dec" before that.
+    var sinceText: String? {
+        guard let since, let date = Self.dates.date(from: since) else { return nil }
+        return Calendar.current.isDateInToday(date)
+            ? date.formatted(date: .omitted, time: .shortened)
+            : date.formatted(.dateTime.day().month(.abbreviated))
+    }
+
+    /// "PS" for Priya Sharma.
+    var initials: String {
+        let letters = name.split(separator: " ").compactMap { word in word.first { $0.isLetter || $0.isNumber } } // skips emoji
+        guard let first = letters.first, let last = letters.last else { return "?" }
+        return (letters.count > 1 ? "\(first)\(last)" : "\(first)").uppercased()
+    }
 }
 
 struct DTOffice: Codable, Identifiable, Hashable {
@@ -40,6 +88,10 @@ struct DTState: Codable {
     let users: [DTUser]
     /// Offices to choose from at check-in and return. Optional: a state cached by an older version has none.
     let offices: [DTOffice]?
+    /// Who returned it last. Preselected at the next check-in.
+    let lastHolderId: String?
+    /// Not used for this long: the server marks it returned. 0 = never.
+    let autoReturnHours: Double?
 
     /// Everyone except whoever already has the phone, A–Z.
     var otherUsers: [DTUser] {
@@ -92,10 +144,12 @@ struct PendingAction: Codable, Identifiable {
             let user = DTUser(id: old?.id ?? userId ?? Self.newPrefix + (name ?? ""),
                               name: old?.name ?? name ?? "?", office: office ?? old?.office)
             if let i { users[i] = user } else { users.append(user) }
-            holder = DTHolder(id: user.id, name: user.name)
+            holder = DTHolder(id: user.id, name: user.name, since: DTHolder.dates.string(from: at))
         }
         let place = s.offices?.first { $0.id == office } ?? s.office
-        return DTState(device: s.device, holder: holder, office: place, users: users, offices: s.offices)
+        return DTState(device: s.device, holder: holder, office: place, users: users, offices: s.offices,
+                       lastHolderId: path == "/return" ? s.holder?.id ?? s.lastHolderId : s.lastHolderId,
+                       autoReturnHours: s.autoReturnHours)
     }
 }
 
@@ -142,10 +196,25 @@ final class DTStore {
         set { d.set(try? JSONEncoder().encode(newValue), forKey: "queue") }
     }
 
+    /// Why the server refused something that was saved offline, to tell the user once.
+    var refused: String? {
+        get { d.string(forKey: "refused") }
+        set { d.set(newValue, forKey: "refused") }
+    }
+    /// Run the user's "DeviceTrack Return" shortcut after a return (Wi-Fi off, lock).
+    var lockAfterReturn: Bool {
+        get { d.bool(forKey: "lockAfterReturn") }
+        set { d.set(newValue, forKey: "lockAfterReturn") }
+    }
+    var wifiTurnedOff: Bool {
+        get { d.bool(forKey: "wifiTurnedOff") }
+        set { d.set(newValue, forKey: "wifiTurnedOff") }
+    }
+
     var enrolled: Bool { !serverURL.isEmpty && !token.isEmpty }
 
     func clear() {
-        for key in ["serverURL", "token", "state", "snoozedUntil", "queue"] { d.removeObject(forKey: key) }
+        for key in ["serverURL", "token", "state", "snoozedUntil", "queue", "refused", "lockAfterReturn", "wifiTurnedOff"] { d.removeObject(forKey: key) }
     }
 }
 
@@ -247,6 +316,7 @@ enum Api {
                 if error.refusedCode == 401 { throw error } // removed on the server
                 store.queue.removeAll { $0.id == action.id }
                 if action.id == mine { throw error }
+                store.refused = [action.name, error.message].compactMap { $0 }.joined(separator: ": ")
                 refused = true
             } catch {
                 if let s = store.state { store.state = store.queue.reduce(s) { $1.applied(to: $0) } }
@@ -265,10 +335,11 @@ enum Api {
 
     /// `trigger: "automation"` tells the server the phone is being used (a Shortcuts automation ran),
     /// so it can send a "Who's using this iPhone?" push when nobody is checked in.
-    static func heartbeat(trigger: String? = nil) async throws -> DTState {
+    /// `inUse`: someone is using it right now, so the time until it's returned for lack of use starts again.
+    static func heartbeat(trigger: String? = nil, inUse: Bool = false) async throws -> DTState {
         try await Line.run {
             try await flush()
-            var body: [String: Any] = [:]
+            var body: [String: Any] = ["inUse": inUse]
             if let trigger { body["trigger"] = trigger }
             return keep(try await call("POST", "/heartbeat", body: body))
         }

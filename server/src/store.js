@@ -143,6 +143,11 @@ export function createStore(db) {
     setPickedOffice: (deviceId, office) =>
       db.query('update devices set return_office = $2, office = $2, last_office = $2 where id = $1', [deviceId, office]),
 
+    /** Who had it before it was returned (null if they were turned off since). */
+    lastHolderId: async (deviceId) =>
+      (await one(`select case when u.active then u.chat_id end as id from sessions s join users u on u.chat_id = s.user_id
+                   where s.device_id = $1 and s.ended_at is not null order by s.ended_at desc, s.id desc limit 1`, [deviceId]))?.id ?? null,
+
     /** When it was last checked out or returned. */
     lastSessionChange: async (deviceId) =>
       (await one('select max(greatest(started_at, coalesce(ended_at, started_at))) as at from sessions where device_id = $1', [deviceId]))?.at ?? null,
@@ -190,7 +195,7 @@ export function createStore(db) {
            order by active desc, updated_at desc limit 1`, [name]),
     /** Developers added by hand (dashboard or DEVELOPERS). Existing ones are left as they are. */
     async addManualUser(name, now = new Date()) {
-      const base = `dev-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x'}`;
+      const base = `dev-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x'}`.slice(0, 60);
       for (let i = 1; ; i++) {
         const id = i === 1 ? base : `${base}-${i}`;
         const row = await one(
@@ -239,13 +244,17 @@ export function createStore(db) {
     // ---------- queries for the background rules ----------
     autoReturnCandidates: (now, hours) =>
       db.query(
-        `select d.id from devices d
+        `select d.id, d.platform from devices d
            join sessions s on s.device_id = d.id and s.ended_at is null
-          where d.platform = 'android'
+          where (
+            -- iPhones and iPads can't watch this themselves. They report use, and ask their holder first.
+            -- Without any report (older app, tracked by hand) there's nothing to go by.
+            (d.platform = 'ios' and d.last_unlock_at is not null)
+            or (d.platform = 'android'
             and d.charging is true
             and d.office is not null
             and d.return_office is null -- seen on office Wi-Fi, not just picked: it could be charging at home
-            and d.last_seen > $1::timestamptz - interval '30 minutes'
+            and d.last_seen > $1::timestamptz - interval '30 minutes'))
             and greatest(coalesce(d.last_unlock_at, s.started_at), s.started_at)
                 < $1::timestamptz - ($2::float8 * interval '1 hour')`,
         [now, hours],

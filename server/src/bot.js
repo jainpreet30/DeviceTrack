@@ -2,6 +2,7 @@
 // Slack (slack.js) and Mattermost (mattermost.js) only translate requests and replies.
 import { deviceLabel, locationText, statusLine } from './format.js';
 import { UserError, handoverButtons } from './service.js';
+import { MAX } from './limits.js';
 
 export function helpText(fmt) {
   return [
@@ -134,7 +135,8 @@ export async function handleCommand(text, userId, ctx) {
       if (!m) return { text: 'Usage: `/device rename #3 New name`' };
       const device = await store.getDevice(Number(m[1]));
       if (!device) return { text: `No device #${m[1]}.` };
-      const name = m[2].trim().slice(0, 120);
+      const name = m[2].trim();
+      if (name.length > MAX.deviceName) return { text: `Device names can be up to ${MAX.deviceName} characters.` };
       await store.renameDevice(device.id, name);
       service.changed();
       return { text: `✏️ #${device.id} renamed from “${device.name}” to “${name}”.` };

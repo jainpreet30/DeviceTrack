@@ -68,7 +68,7 @@ struct DTWidgetView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         default:
             VStack(alignment: .leading, spacing: 6) {
-                Image(systemName: "iphone").font(.title2).foregroundStyle(held ? .red : .green)
+                Image(systemName: DT.kind == "iPad" ? "ipad" : "iphone").font(.title2).foregroundStyle(held ? .red : .green)
                 Text(held ? "Checked out" : "Free").font(.caption).foregroundStyle(.secondary)
                 Text(title).font(.headline).lineLimit(2)
                 Spacer(minLength: 0)
@@ -85,8 +85,8 @@ struct DeviceTrackWidget: Widget {
         StaticConfiguration(kind: "DeviceTrackWidget", provider: DTProvider()) { entry in
             DTWidgetView(entry: entry)
         }
-        .configurationDisplayName("Who has this phone")
-        .description("Shows who has this test iPhone. Tap to check in.")
+        .configurationDisplayName("Who has this device")
+        .description("Shows who has this test device. Tap to check in.")
         .supportedFamilies([.accessoryRectangular, .accessoryInline, .accessoryCircular, .systemSmall])
     }
 }

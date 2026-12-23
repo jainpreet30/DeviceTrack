@@ -29,6 +29,7 @@ import java.util.concurrent.Executors
  *  - on every unlock, if nobody is checked in, shows the "Who's using this phone?" screen
  *  - every 15 minutes, reports battery/charging so the server knows where the phone is
  *  - when the network comes back, sends check-outs and returns made while offline
+ *  - when nobody has used the phone for 2 hours, returns it
  *  - the notification shows who has the phone, with a "Return device" button
  */
 class TrackerService : Service() {
@@ -37,6 +38,7 @@ class TrackerService : Service() {
         const val ACTION_RETURN = "com.devicetrack.RETURN"
         const val ACTION_REFRESH = "com.devicetrack.REFRESH"
         const val ACTION_CHECK_IN = "com.devicetrack.CHECK_IN"
+        const val ACTION_IDLE = "com.devicetrack.IDLE"
         private const val NOTIF_ID = 1
         private const val PROMPT_ID = 2
         private const val CH_STATUS = "status"
@@ -75,6 +77,10 @@ class TrackerService : Service() {
     /** Set when the phone is returned while in someone's hand: don't ask again until the next unlock, or [RETURN_GRACE_MS]. */
     private var quietUntilUnlock = false
 
+    /** Unlocked with the screen on since the last SCREEN_OFF. */
+    private var inHand = false
+    private var idleReturning = false
+
     private val afterSnooze = Runnable {
         if (isInUse() && !isHeld(prefs.state()) && !snoozed() && !quietUntilUnlock) showCheckIn(prefs.state())
     }
@@ -88,6 +94,7 @@ class TrackerService : Service() {
         override fun onReceive(context: Context, intent: Intent) {
             android.util.Log.d("DeviceTrack", "broadcast ${intent.action} keyguardLocked=${getSystemService(KeyguardManager::class.java).isKeyguardLocked}")
             when (intent.action) {
+                Intent.ACTION_SCREEN_OFF -> onScreenOff()
                 Intent.ACTION_USER_PRESENT -> onUnlock()
                 // Phones with no lock screen (or "Stay awake") may never send USER_PRESENT.
                 Intent.ACTION_SCREEN_ON -> if (!getSystemService(KeyguardManager::class.java).isKeyguardLocked) onUnlock()
@@ -108,7 +115,11 @@ class TrackerService : Service() {
         lastHolder = prefs.state()?.holderId
         overlay = CheckInOverlay(this, onPick = ::checkout, onAddName = ::addAndCheckout, onSnooze = ::snooze)
         createChannels()
-        val filter = IntentFilter(Intent.ACTION_USER_PRESENT).apply { addAction(Intent.ACTION_SCREEN_ON) }
+        inHand = isInUse()
+        val filter = IntentFilter(Intent.ACTION_USER_PRESENT).apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(unlockReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         else registerReceiver(unlockReceiver, filter)
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(networkCallback)
@@ -124,6 +135,12 @@ class TrackerService : Service() {
         when (intent?.action) {
             ACTION_RETURN -> giveBack()
             ACTION_REFRESH -> sendHeartbeat()
+            ACTION_IDLE -> {
+                // Keeps the phone awake long enough to tell the server.
+                getSystemService(PowerManager::class.java)
+                    .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DeviceTrack:idle").acquire(30_000)
+                checkIdle(prefs.state())
+            }
             ACTION_CHECK_IN -> {
                 prefs.snoozeUntil = 0
                 showCheckIn(prefs.state())
@@ -155,6 +172,7 @@ class TrackerService : Service() {
 
     private fun onUnlock() {
         if (!prefs.enrolled) return
+        inHand = true
         val now = SystemClock.elapsedRealtime()
         if (now - lastWake < 2000) return // SCREEN_ON and USER_PRESENT can both fire for one unlock
         lastWake = now
@@ -172,11 +190,43 @@ class TrackerService : Service() {
         }
     }
 
+    private fun onScreenOff() {
+        if (inHand) Idle.used(this)
+        inHand = false
+        if (prefs.enrolled) checkIdle(prefs.state())
+    }
+
+    /** Returns the phone if nobody used it for long enough; otherwise makes sure we look again when that's due. */
+    private fun checkIdle(s: DtState?) {
+        Idle.holder(this, s?.holderName)
+        val holder = s?.holderId
+        if (holder == null || s.autoReturnMs <= 0 || isInUse()) {
+            Idle.cancel(this) // in use: SCREEN_OFF starts the countdown
+            return
+        }
+        val left = s.autoReturnMs - Idle.forMs(this)
+        if (left > 0) return Idle.checkIn(this, left)
+        if (idleReturning) return
+        idleReturning = true
+        io.execute {
+            val result = runCatching { api.giveBackIdle(holder) }
+            main.post {
+                idleReturning = false
+                result.onSuccess {
+                    ScreenLock.closeApp(this)
+                    if (it.holderId == null) WifiSwitch.returned(this)
+                    applyState(it)
+                }.onFailure { android.util.Log.w("DeviceTrack", "idle return: ${it.message}") } // tried again at the next heartbeat
+            }
+        }
+    }
+
     private fun sendHeartbeat() {
         if (!prefs.enrolled) return
+        val inUse = isInUse()
         io.execute {
             // Offline: go by what's saved on the phone (it may just have been returned).
-            val s = runCatching { api.heartbeat(Battery.read(this)) }.getOrNull() ?: prefs.state()
+            val s = runCatching { api.heartbeat(Battery.read(this), inUse) }.getOrNull() ?: prefs.state()
             main.post {
                 if (s != null && prefs.enrolled) applyState(s)
                 WifiSwitch.afterSync(this)
@@ -219,6 +269,7 @@ class TrackerService : Service() {
             }
         }
         refreshNotification(s)
+        checkIdle(s)
     }
 
     /** Something saved offline was turned down later, e.g. the phone is in maintenance. */

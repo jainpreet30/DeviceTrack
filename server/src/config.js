@@ -89,7 +89,7 @@ export function loadConfig(env = process.env) {
       developersChannel: env.SLACK_DEVELOPERS_CHANNEL || '',
     },
     rules: {
-      autoReturnHours: num(env.AUTO_RETURN_HOURS, 3),
+      autoReturnHours: num(env.AUTO_RETURN_HOURS, 2),
       remindAfterHours: num(env.REMIND_AFTER_HOURS, 48),
       missingDays: num(env.MISSING_DAYS, 3),
       pushCooldownMinutes: num(env.PUSH_COOLDOWN_MINUTES, 60),

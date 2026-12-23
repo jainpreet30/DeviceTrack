@@ -6,11 +6,12 @@ import WidgetKit
 struct UpdateLocationIntent: AppIntent {
     static let title: LocalizedStringResource = "Update DeviceTrack location"
     static let description: IntentDescription? = IntentDescription(
-        "Tells DeviceTrack which office this iPhone is in. Use it in an automation that runs when the phone joins office Wi-Fi.")
+        "Tells DeviceTrack which office this device is in. Use it in an automation that runs when the phone joins office Wi-Fi.")
     static let openAppWhenRun: Bool = false
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        let s = try await Api.heartbeat(trigger: "automation")
+        let s = try await Api.heartbeat(trigger: "automation", inUse: true)
+        StillUsing.restart(s)
         WidgetCenter.shared.reloadAllTimelines()
         return .result(dialog: IntentDialog(stringLiteral: s.summary))
     }
@@ -18,16 +19,17 @@ struct UpdateLocationIntent: AppIntent {
 
 /// Yes/no for an "If" in Shortcuts, so an automation only opens check-in when nobody has the phone.
 struct NeedsCheckInIntent: AppIntent {
-    static let title: LocalizedStringResource = "Does this iPhone need check-in?"
+    static let title: LocalizedStringResource = "Does this device need check-in?"
     static let description: IntentDescription? = IntentDescription(
-        "True when nobody is checked in. False when someone has this iPhone, or for 5 minutes after “Just looking”.")
+        "True when nobody is checked in. False when someone has this device, or for 5 minutes after “Just looking”.")
     static let openAppWhenRun: Bool = false
 
     func perform() async throws -> some IntentResult & ReturnsValue<Bool> {
         let store = DTStore.shared
         guard store.enrolled, !store.snoozed else { return .result(value: false) }
         // Offline: go by the last known state rather than failing the automation.
-        let fresh = try? await Api.state()
+        let fresh = try? await Api.heartbeat(inUse: true)
+        if let fresh { StillUsing.restart(fresh) }
         let state = fresh ?? store.state
         return .result(value: store.enrolled && state?.holder == nil)
     }
@@ -35,7 +37,7 @@ struct NeedsCheckInIntent: AppIntent {
 
 struct CheckInIntent: AppIntent {
     static let title: LocalizedStringResource = "Check in to DeviceTrack"
-    static let description: IntentDescription? = IntentDescription("Opens DeviceTrack and asks who is using this iPhone.")
+    static let description: IntentDescription? = IntentDescription("Opens DeviceTrack and asks who is using this device.")
     static let openAppWhenRun: Bool = true
 
     @MainActor
@@ -70,7 +72,7 @@ struct OfficeQuery: EntityQuery {
 
 struct ReturnDeviceIntent: AppIntent {
     static let title: LocalizedStringResource = "Return device in DeviceTrack"
-    static let description: IntentDescription? = IntentDescription("Marks this iPhone as returned. Set the office it's left in, or leave it empty to be asked each time.")
+    static let description: IntentDescription? = IntentDescription("Marks this device as returned. Set the office it's left in, or leave it empty to be asked each time.")
     static let openAppWhenRun: Bool = false
 
     @Parameter(title: "Office")
@@ -81,6 +83,7 @@ struct ReturnDeviceIntent: AppIntent {
             throw $office.needsValueError("Where are you leaving it?")
         }
         let s = try await Api.giveBack(office: office?.id)
+        StillUsing.restart(s)
         WidgetCenter.shared.reloadAllTimelines()
         return .result(dialog: IntentDialog(stringLiteral: s.summary))
     }

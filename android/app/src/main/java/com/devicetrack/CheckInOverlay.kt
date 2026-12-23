@@ -39,7 +39,7 @@ class CheckInOverlay(
     private val onAddName: (String, String?) -> Unit,
     private val onSnooze: () -> Unit = {},
 ) {
-    private val ctx = ContextThemeWrapper(context, android.R.style.Theme_Material_NoActionBar)
+    private val ctx = ContextThemeWrapper(context, android.R.style.Theme_Material_Light_NoActionBar)
     private val wm = context.getSystemService(WindowManager::class.java)
     private var root: FrameLayout? = null
     private var dialog: Dialog? = null
@@ -65,6 +65,8 @@ class CheckInOverlay(
     private var offices: List<DtOffice> = emptyList()
     private var office: String? = null
     private var busy = false
+    /** They opened the list or picked an office: stop suggesting a name. */
+    private var touched = false
     private var imeHeight = 0
 
     val isShowing: Boolean get() = root != null
@@ -75,6 +77,7 @@ class CheckInOverlay(
     fun show(state: DtState?) {
         if (root == null) {
             busy = false
+            touched = false
             selected = null
             newName = null
             office = null
@@ -101,13 +104,15 @@ class CheckInOverlay(
     }
 
     private fun showDialog(activity: Activity, view: View) {
-        dialog = Dialog(activity, android.R.style.Theme_Material_NoActionBar).apply {
+        dialog = Dialog(activity, android.R.style.Theme_Material_Light_NoActionBar).apply {
             setContentView(view)
             window?.apply {
                 setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                 setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-                statusBarColor = Ui.CARD
-                navigationBarColor = Ui.CARD
+                statusBarColor = Ui.BG
+                navigationBarColor = Ui.BG
+                @Suppress("DEPRECATION")
+                decorView.systemUiVisibility = Ui.LIGHT_BARS
             }
             setOnDismissListener { root = null; dialog = null }
             show()
@@ -141,6 +146,11 @@ class CheckInOverlay(
         selected = selected?.let { s -> users.find { it.id == s.id } }
         offices = state?.offices ?: offices
         if (offices.none { it.id == office }) office = null
+        // Nobody has it: suggest whoever returned it last, with their office. Often they're just picking it up again.
+        if (state != null && holderId == null && !touched && !busy) {
+            selected = users.find { it.id == state.lastHolderId }
+            office = selected?.office?.takeIf { id -> offices.any { it.id == id } }
+        }
         renderOffices()
         val parts = listOfNotNull(
             state?.holderName?.let { "Now with $it" },
@@ -157,6 +167,7 @@ class CheckInOverlay(
 
     private fun setOpen(open: Boolean) {
         if (busy) return
+        if (open) touched = true
         panel.visibility = if (open) View.VISIBLE else View.GONE
         if (open) {
             setMessage("")
@@ -180,7 +191,7 @@ class CheckInOverlay(
 
     private fun setMessage(text: String, error: Boolean = false) {
         message.text = text
-        message.setTextColor(if (error) Ui.ERROR else Ui.MUTED)
+        message.setTextColor(if (error) Ui.ERROR else Ui.INK_MUTED)
         message.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
     }
 
@@ -195,7 +206,7 @@ class CheckInOverlay(
     private fun matches(q: String) = if (q.isEmpty()) users else users.filter { it.name.contains(q, ignoreCase = true) }
 
     private fun canCreate(q: String) =
-        q.length >= 2 && users.none { it.name.equals(q, ignoreCase = true) } && !q.equals(holderName, ignoreCase = true)
+        q.length >= 2 && Limits.validName(q) && users.none { it.name.equals(q, ignoreCase = true) } && !q.equals(holderName, ignoreCase = true)
 
     private fun select(u: DtUser) {
         nameChosen(remembered = u.office) { selected = u; newName = null }
@@ -220,6 +231,7 @@ class CheckInOverlay(
 
     private fun pickOffice(id: String) {
         if (busy) return
+        touched = true
         office = id
         setMessage("")
         renderOffices()
@@ -272,27 +284,14 @@ class CheckInOverlay(
     private fun renderField() {
         val name = selected?.name ?: newName?.let { "$it  (new)" }
         dropdownText.text = name ?: "Select your name"
-        dropdownText.setTextColor(if (name != null) Ui.TEXT else Ui.MUTED)
+        dropdownText.setTextColor(if (name != null) Ui.INK else Ui.INK_MUTED)
         dropdownArrow.text = if (isOpen) "▴" else "▾"
-        dropdown.background = Ui.shape(ctx, Ui.SURFACE, stroke = if (isOpen) Ui.ACCENT else Ui.LINE)
+        dropdown.background = Ui.shape(ctx, Ui.WHITE, stroke = if (isOpen) Ui.ACCENT else Ui.INK_LINE)
     }
 
-    /** One button per office, side by side; the chosen one is filled in. */
     private fun renderOffices() {
         officeBox.visibility = if (offices.isEmpty()) View.GONE else View.VISIBLE
-        officeRow.removeAllViews()
-        offices.forEachIndexed { i, o ->
-            val on = o.id == office
-            val v = label(o.name, 16f, if (on) Ui.WHITE else Ui.TEXT, bold = true).apply {
-                gravity = Gravity.CENTER
-                setSingleLine()
-                ellipsize = TextUtils.TruncateAt.END
-                background = Ui.shape(ctx, if (on) Ui.ACCENT else Ui.SURFACE, stroke = if (on) Ui.ACCENT else Ui.LINE)
-                isSelected = on
-                setOnClickListener { pickOffice(o.id) }
-            }
-            officeRow.addView(v, LinearLayout.LayoutParams(0, dp(52), 1f).apply { if (i > 0) leftMargin = dp(10) })
-        }
+        Ui.officeButtons(officeRow, offices, office, ::pickOffice)
     }
 
     private fun row(text: String, color: Int, bold: Boolean = false, onClick: (() -> Unit)? = null) {
@@ -312,13 +311,15 @@ class CheckInOverlay(
         val found = matches(q)
         for (u in found) {
             val isSel = u.id == selected?.id
-            row(if (isSel) "✓  ${u.name}" else u.name, if (isSel) Ui.ACCENT else Ui.TEXT, isSel) { select(u) }
+            row(if (isSel) "✓  ${u.name}" else u.name, if (isSel) Ui.ACCENT else Ui.INK, isSel) { select(u) }
         }
         when {
             canCreate(q) -> row(if (offices.isEmpty()) "+  Create “$q” and check out" else "+  Create “$q”", Ui.ACCENT, bold = true) { create(q) }
-            q.isNotEmpty() && q.equals(holderName, ignoreCase = true) -> row("$holderName already has this phone", Ui.MUTED)
-            found.isEmpty() -> row(if (q.isEmpty()) "Type your name to add it" else "Keep typing your full name", Ui.MUTED)
+            q.isNotEmpty() && q.equals(holderName, ignoreCase = true) -> row("$holderName already has this phone", Ui.INK_MUTED)
+            found.isEmpty() && q.length >= 2 && !Limits.validName(q) -> row("Use letters only, no emoji or symbols", Ui.INK_MUTED)
+            found.isEmpty() -> row(if (q.isEmpty()) "Type your name to add it" else "Keep typing your full name", Ui.INK_MUTED)
         }
+        if (search.length() >= Limits.PERSON) row("Names can be up to ${Limits.PERSON} characters", Ui.INK_MUTED)
         fitPanel()
     }
 
@@ -350,8 +351,10 @@ class CheckInOverlay(
                 return true
             }
         }.apply {
-            setBackgroundColor(Ui.CARD)
+            setBackgroundColor(Ui.BG)
             isFocusableInTouchMode = true
+            @Suppress("DEPRECATION")
+            if (!inApp) systemUiVisibility = Ui.LIGHT_BARS
         }
 
         page = LinearLayout(ctx).apply {
@@ -362,17 +365,17 @@ class CheckInOverlay(
         frame.addView(page, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
         // --- header ---
-        page.addView(label("Who's using\nthis phone?", 30f, Ui.TEXT, bold = true).apply { setLineSpacing(0f, 1.05f) })
-        subtitle = label("", 14f, Ui.MUTED).apply { setPadding(0, dp(10), 0, 0) }
+        page.addView(label("Who's using\nthis phone?", 30f, Ui.INK, bold = true).apply { setLineSpacing(0f, 1.05f) })
+        subtitle = label("", 14f, Ui.INK_MUTED).apply { setPadding(0, dp(10), 0, 0); maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
         page.addView(subtitle)
 
         // --- the field ---
-        page.addView(label("YOUR NAME", 11f, Ui.MUTED, bold = true).apply {
+        page.addView(label("YOUR NAME", 11f, Ui.INK_MUTED, bold = true).apply {
             letterSpacing = 0.08f
             setPadding(dp(2), dp(28), 0, dp(8))
         })
-        dropdownText = label("", 17f, Ui.TEXT).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END }
-        dropdownArrow = label("▾", 18f, Ui.MUTED)
+        dropdownText = label("", 17f, Ui.INK).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END }
+        dropdownArrow = label("▾", 18f, Ui.INK_MUTED)
         dropdown = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -385,14 +388,14 @@ class CheckInOverlay(
 
         // --- which office ---
         officeBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        officeBox.addView(label("OFFICE", 11f, Ui.MUTED, bold = true).apply {
+        officeBox.addView(label("OFFICE", 11f, Ui.INK_MUTED, bold = true).apply {
             letterSpacing = 0.08f
             setPadding(dp(2), dp(20), 0, dp(8))
         })
         officeRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
         officeBox.addView(officeRow, lp())
         page.addView(officeBox, lp())
-        message = label("", 14f, Ui.MUTED).apply { setPadding(dp(2), dp(12), dp(2), 0); visibility = View.GONE }
+        message = label("", 14f, Ui.INK_MUTED).apply { setPadding(dp(2), dp(12), dp(2), 0); visibility = View.GONE }
         page.addView(message)
         page.addView(View(ctx), LinearLayout.LayoutParams(0, 0, 1f))
 
@@ -401,14 +404,14 @@ class CheckInOverlay(
         page.addView(checkOutBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(54)))
         val footer = LinearLayout(ctx).apply { gravity = Gravity.CENTER }
         page.addView(footer, lp(top = dp(6)))
-        footer.addView(Ui.link(ctx, if (inApp) "Cancel" else "Quick look · 5 min", Ui.MUTED).apply {
+        footer.addView(Ui.link(ctx, if (inApp) "Cancel" else "Quick look · 5 min", Ui.INK_MUTED).apply {
             setOnClickListener { if (!busy) { if (inApp) dismiss() else onSnooze() } }
         })
 
         // --- the dropdown: search box, then the names. Drawn over the page, so nothing moves. ---
         panel = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            background = Ui.shape(ctx, Ui.SURFACE, stroke = Ui.LINE)
+            background = Ui.shape(ctx, Ui.WHITE, stroke = Ui.INK_LINE)
             elevation = dp(12).toFloat()
             visibility = View.GONE
             isClickable = true
@@ -418,16 +421,16 @@ class CheckInOverlay(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(16), 0, dp(12), 0)
         }
-        searchRow.addView(label("🔍", 15f, Ui.MUTED))
+        searchRow.addView(label("🔍", 15f, Ui.INK_MUTED))
         search = EditText(ctx).apply {
             hint = "Search or type a new name"
             textSize = 16f
             setSingleLine()
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS or InputType.TYPE_TEXT_VARIATION_PERSON_NAME
             imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
-            filters = arrayOf(android.text.InputFilter.LengthFilter(60))
-            setTextColor(Ui.TEXT)
-            setHintTextColor(Ui.MUTED)
+            filters = arrayOf(android.text.InputFilter.LengthFilter(Limits.PERSON))
+            setTextColor(Ui.INK)
+            setHintTextColor(Ui.INK_MUTED)
             background = null
             setPadding(dp(10), 0, 0, 0)
             addTextChangedListener(object : android.text.TextWatcher {
@@ -439,7 +442,7 @@ class CheckInOverlay(
         }
         searchRow.addView(search, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         panel.addView(searchRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(SEARCH_H)))
-        panel.addView(View(ctx).apply { setBackgroundColor(Ui.LINE) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
+        panel.addView(View(ctx).apply { setBackgroundColor(Ui.INK_LINE) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
         options = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(4), 0, dp(4)) }
         panel.addView(ScrollView(ctx).apply { addView(options) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         frame.addView(panel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(200)).apply {
