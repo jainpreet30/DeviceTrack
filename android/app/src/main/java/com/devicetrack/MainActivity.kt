@@ -12,9 +12,9 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.InputType
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -43,9 +43,24 @@ class MainActivity : Activity() {
         api = Api(prefs)
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(16), dp(20), dp(32))
+            setPadding(dp(16), dp(20), dp(16), dp(24))
         }
-        setContentView(ScrollView(this).apply { addView(content) })
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(Ui.BG)
+            addView(content)
+            // Keep clear of the status / navigation bars on edge-to-edge phones.
+            setOnApplyWindowInsetsListener { v, insets ->
+                @Suppress("DEPRECATION")
+                v.setPadding(0, insets.systemWindowInsetTop, 0, insets.systemWindowInsetBottom)
+                insets
+            }
+        }
+        window.statusBarColor = Ui.BG
+        window.navigationBarColor = Ui.BG
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
+            (if (Build.VERSION.SDK_INT >= 27) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0)
+        setContentView(scroll)
         if (prefs.enrolled) TrackerService.start(this)
     }
 
@@ -63,6 +78,12 @@ class MainActivity : Activity() {
         }
     }
 
+    /** The check-in card sits on top without pausing us: refresh when it goes away. */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && prefs.enrolled) refresh()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -78,16 +99,19 @@ class MainActivity : Activity() {
     // ---------- first-run enrollment ----------
 
     private fun renderEnroll() {
-        heading("Set up this test phone")
-        text("Enter the DeviceTrack server address and the enrollment key (ask whoever runs DeviceTrack).")
-        val server = field("Server URL, e.g. https://devicetrack.example.com", prefs.serverUrl, InputType.TYPE_TEXT_VARIATION_URI)
-        val key = field("Enrollment key", "", InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        text("DeviceTrack", size = 13f, color = Ui.INK_MUTED, bold = true)
+        text("Set up this phone", size = 24f, bold = true)
+        val c = card()
+        text("Ask whoever runs DeviceTrack for the server address and enrollment key.", size = 14f, color = Ui.INK_MUTED, into = c)
+        val server = field(c, "Server URL", prefs.serverUrl, InputType.TYPE_TEXT_VARIATION_URI)
+        val key = field(c, "Enrollment key", "", InputType.TYPE_TEXT_VARIATION_PASSWORD)
         val defaultName = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}".trim()
-        val name = field("Device name shown in chat", defaultName, InputType.TYPE_TEXT_FLAG_CAP_WORDS)
-        val status = text("")
-        button("Enroll this phone") {
+        val name = field(c, "Device name", defaultName, InputType.TYPE_TEXT_FLAG_CAP_WORDS)
+        val status = text("", size = 13f, color = Ui.INK_MUTED, into = c)
+        button("Enroll this phone", into = c, top = 8) {
             val url = server.text.toString().trim().let { if (it.startsWith("http")) it else "https://$it" }
             status.text = "Enrolling…"
+            status.visibility = View.VISIBLE
             thread {
                 val hwId = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID) ?: ""
                 val result = runCatching {
@@ -107,51 +131,68 @@ class MainActivity : Activity() {
 
     private fun renderStatus() {
         val s = prefs.state()
-        heading(s?.deviceName?.ifEmpty { null } ?: "This phone")
-        val who = if (s?.holderName != null) "Checked out to ${s.holderName}" else "Not checked out"
-        text(who, size = 20f, bold = true)
-        text(s?.officeName ?: "Not on an office network")
+        text("DeviceTrack", size = 13f, color = Ui.INK_MUTED, bold = true)
+        text(s?.deviceName?.ifEmpty { null } ?: "This phone", size = 24f, bold = true)
 
-        row {
-            button("Check in", it) { pickDeveloper() }
-            if (s?.holderId != null) button("Return device", it) { returnDevice() }
-        }
+        // --- who has it ---
+        val c = card()
+        val held = s?.holderId != null
+        c.addView(TextView(this).apply {
+            text = if (held) "IN USE" else "AVAILABLE"
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.08f
+            val color = if (held) Ui.AMBER else Ui.GREEN
+            setTextColor(color)
+            background = Ui.shape(this@MainActivity, (color and 0x00FFFFFF) or 0x1F000000, radius = 99)
+            setPadding(dp(10), dp(3), dp(10), dp(3))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        text(if (held) "With ${s?.holderName}" else "Nobody has it", size = 20f, bold = true, into = c, top = 8)
+        text(s?.officeName ?: "Office unknown", size = 14f, color = Ui.INK_MUTED, into = c)
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        c.addView(actions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) })
+        button(if (held) "Switch user" else "Check out", into = actions, weight = 1f) { pickDeveloper() }
+        if (held) button("Return", into = actions, filled = false, weight = 1f, left = 8) { returnDevice() }
 
-        heading("Setup checklist")
-        text("These keep the check-in screen working. Each one only needs doing once.", size = 14f)
-
+        // --- setup ---
         val overlayOk = Settings.canDrawOverlays(this)
-        check("Show the check-in screen after unlock", overlayOk, "Allow \"Display over other apps\"") {
+        val notifOk = Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        val batteryOk = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+        val setup = card()
+        text("Setup", size = 15f, bold = true, into = setup)
+        if (overlayOk && notifOk && batteryOk) {
+            text("✓  All set — the check-in screen shows on unlock", size = 14f, color = Ui.GREEN, into = setup, top = 4)
+        } else {
+            text("Needed so the check-in screen keeps working.", size = 13f, color = Ui.INK_MUTED, into = setup)
+        }
+        if (!(overlayOk && notifOk && batteryOk)) check(setup, "Show over other apps", overlayOk) {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         }
-
-        if (Build.VERSION.SDK_INT >= 33) {
-            val notifOk = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-            check("Status notification", notifOk, "Allow notifications") {
-                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-            }
+        if (Build.VERSION.SDK_INT >= 33 && !(overlayOk && notifOk && batteryOk)) check(setup, "Notifications", notifOk) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
-
-        val batteryOk = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
-        check("Keep running in the background", batteryOk, "Turn off battery optimization") {
+        if (!(overlayOk && notifOk && batteryOk)) check(setup, "Run in background", batteryOk) {
             startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
         }
-
         val oem = Build.MANUFACTURER.lowercase()
         if (listOf("xiaomi", "redmi", "poco", "oppo", "realme", "vivo", "oneplus", "huawei", "honor", "samsung").any { oem.contains(it) }) {
-            text(
-                "${Build.MANUFACTURER} phones can stop background apps on their own. In App info, allow " +
-                    "Autostart / “Allow background activity”, and set battery usage to “Unrestricted”.",
-                size = 14f,
-            )
-            button("Open app info") {
+            setupRow(setup, "Battery usage: Unrestricted", "Open") {
                 startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
             }
         }
 
-        heading("Server")
-        text(prefs.serverUrl, size = 14f)
-        button("Unenroll this phone") {
+        // --- footer ---
+        val foot = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(4), dp(12), dp(4), 0) }
+        content.addView(foot)
+        foot.addView(TextView(this).apply {
+            text = prefs.serverUrl
+            textSize = 12f
+            setTextColor(Ui.INK_MUTED)
+            setSingleLine()
+            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        foot.addView(Ui.link(this, "Unenroll", 0xFFDC2626.toInt()).apply { textSize = 13f }.also { it.setOnClickListener {
             AlertDialog.Builder(this)
                 .setMessage("Remove this phone's DeviceTrack setup? You can enroll it again later.")
                 .setPositiveButton("Unenroll") { _, _ ->
@@ -161,7 +202,7 @@ class MainActivity : Activity() {
                 }
                 .setNegativeButton("Cancel", null)
                 .show()
-        }
+        } })
     }
 
     private fun refresh() {
@@ -249,39 +290,61 @@ class MainActivity : Activity() {
 
     // ---------- tiny view helpers ----------
 
-    private fun heading(t: String) = text(t, size = 22f, bold = true).apply { setPadding(0, dp(20), 0, dp(6)) }
+    /** White rounded section. */
+    private fun card(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = Ui.shape(this@MainActivity, Ui.WHITE, radius = 16, stroke = Ui.INK_LINE)
+        setPadding(dp(16), dp(16), dp(16), dp(16))
+        content.addView(this, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) })
+    }
 
-    private fun text(t: String, size: Float = 16f, bold: Boolean = false, into: ViewGroup = content) =
+    private fun text(t: String, size: Float = 15f, bold: Boolean = false, color: Int = Ui.INK, into: ViewGroup = content, top: Int = 0) =
         TextView(this).apply {
             text = t
             textSize = size
+            setTextColor(color)
             if (bold) typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, dp(4), 0, dp(4))
+            setPadding(0, dp(top), 0, dp(2))
+            if (t.isEmpty()) visibility = View.GONE
             into.addView(this)
         }
 
-    private fun field(hint: String, value: String, type: Int) = EditText(this).apply {
+    private fun field(into: ViewGroup, hint: String, value: String, type: Int) = EditText(this).apply {
         this.hint = hint
         setText(value)
+        textSize = 15f
         inputType = InputType.TYPE_CLASS_TEXT or type
         setSingleLine()
-        content.addView(this)
+        setTextColor(Ui.INK)
+        background = Ui.shape(this@MainActivity, Ui.BG, radius = 10, stroke = Ui.INK_LINE)
+        minHeight = dp(46)
+        setPadding(dp(12), dp(10), dp(12), dp(10))
+        into.addView(this, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
     }
 
-    private fun button(label: String, into: ViewGroup = content, onClick: () -> Unit) = Button(this).apply {
-        text = label
+    private fun button(
+        label: String, into: ViewGroup = content, filled: Boolean = true,
+        weight: Float = 0f, left: Int = 0, top: Int = 0, onClick: () -> Unit,
+    ) = Ui.button(this, label, filled = filled, dark = false).apply {
         setOnClickListener { onClick() }
-        into.addView(this)
+        val w = if (weight > 0f) 0 else ViewGroup.LayoutParams.MATCH_PARENT
+        into.addView(this, LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.WRAP_CONTENT, weight).apply {
+            leftMargin = dp(left); topMargin = dp(top)
+        })
     }
 
-    private fun row(build: (LinearLayout) -> Unit) {
-        val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        build(r)
-        content.addView(r)
+    /** One line of the setup card: a label, then a small action on the right. */
+    private fun setupRow(into: ViewGroup, title: String, action: String?, done: Boolean? = null, onClick: () -> Unit = {}) {
+        val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(40) }
+        into.addView(r, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
+        r.addView(TextView(this).apply {
+            text = when (done) { true -> "✓  $title"; false -> "•  $title"; null -> "•  $title" }
+            textSize = 14f
+            setTextColor(if (done == true) Ui.INK_MUTED else Ui.INK)
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        if (action != null) r.addView(Ui.link(this, action).apply { textSize = 13f; setOnClickListener { onClick() } })
     }
 
-    private fun check(title: String, ok: Boolean, action: String, onFix: () -> Unit) {
-        text("${if (ok) "✅" else "❌"}  $title", size = 16f)
-        if (!ok) button(action, onClick = onFix).apply { visibility = View.VISIBLE }
-    }
+    private fun check(into: ViewGroup, title: String, ok: Boolean, onFix: () -> Unit) =
+        setupRow(into, title, if (ok) null else "Allow", done = ok, onClick = onFix)
 }

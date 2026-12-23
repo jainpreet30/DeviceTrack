@@ -20,7 +20,7 @@ struct DTHolder: Codable {
     let name: String
 }
 
-struct DTOffice: Codable {
+struct DTOffice: Codable, Identifiable, Hashable {
     let id: String
     let name: String
 }
@@ -36,9 +36,16 @@ struct DTState: Codable {
     let holder: DTHolder?
     let office: DTOffice?
     let users: [DTUser]
+    /// Offices to choose from when returning. Optional: a state cached by an older version has none.
+    let offices: [DTOffice]?
 
+    /// Everyone except whoever already has the phone, A–Z.
+    var otherUsers: [DTUser] {
+        users.filter { $0.id != holder?.id }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
     var headline: String { holder.map { "Checked out: \($0.name)" } ?? "Not checked out" }
-    var place: String { office?.name ?? "Away from office" }
+    var place: String { office?.name ?? "Office unknown" }
     var summary: String { "\(device.name): \(headline) · \(place)" }
 }
 
@@ -139,7 +146,17 @@ enum Api {
         keep(try await call("POST", "/checkout", body: ["userId": userId]))
     }
 
-    static func giveBack() async throws -> DTState { keep(try await call("POST", "/return", body: [:])) }
+    /// "My name isn't in the list": adds the developer (or reuses the same name) and checks out to them.
+    static func checkoutNew(name: String) async throws -> DTState {
+        keep(try await call("POST", "/checkout-new", body: ["name": name]))
+    }
+
+    /// `office` is where the phone is being left, chosen by whoever returns it.
+    static func giveBack(office: String? = nil) async throws -> DTState {
+        var body: [String: Any] = [:]
+        if let office { body["office"] = office }
+        return keep(try await call("POST", "/return", body: body))
+    }
 
     static func registerPush(token: String, env: String) async throws {
         struct Ok: Decodable { let ok: Bool }

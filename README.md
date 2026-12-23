@@ -141,12 +141,17 @@ Keep building from the same computer, or set up a shared release key. Android ti
    - **Ad hoc**. The test devices are usually registered in your developer account already.
 4. **Push (optional but recommended):** on developer.apple.com, create a key with Apple Push Notifications. Put it in `APNS_KEY_P8`, `APNS_KEY_ID`, `APNS_TEAM_ID` and `APNS_BUNDLE_ID` on the server.
 
+The project includes an app icon and is iPhone-only. A free Apple account can't sign it, because it uses push notifications.
+
+Use an `https` server address. Plain `http` to a local IP address may be blocked by iOS.
+
 On each iPhone (about 3 minutes). The app's status screen lists these steps too:
 
 1. Open DeviceTrack, enroll, and allow notifications.
 2. **Lock Screen widget:** long-press the Lock Screen → Customize → add **DeviceTrack**. It shows the holder before unlocking, and tapping it opens check-in.
 3. **Shortcuts → Automation → + → Wi-Fi**: pick the Office A network and the Office B network. Choose **Run Immediately**, then the action **Update DeviceTrack location**.
 4. Optional: **Shortcuts → Automation → + → App**: pick the apps you test. Choose **Is Opened → Run Immediately**, then the action **Check in to DeviceTrack**.
+5. Optional: **Shortcuts → Automation → + → Charger → Is Connected**, then the action **Return device in DeviceTrack**. Set its **Office** if the charger never moves; leave it empty to be asked each time.
 
 ## Limits worth knowing
 

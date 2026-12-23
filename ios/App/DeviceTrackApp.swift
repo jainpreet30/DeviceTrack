@@ -15,13 +15,15 @@ struct DeviceTrackApp: App {
             ContentView()
                 .environmentObject(model)
                 .onOpenURL { url in
-                    if url.host == "checkin" { model.showCheckIn = true }
+                    if url.host == "checkin" { model.askWho() }
                 }
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active: Task { await model.becameActive() }
-            case .background: AppModel.scheduleBackgroundRefresh()
+            case .background:
+                model.quietAfterReturn = false
+                AppModel.scheduleBackgroundRefresh()
             default: break
             }
         }
@@ -41,12 +43,20 @@ final class AppModel: ObservableObject {
     @Published var showCheckIn = false
     @Published var busy = false
     @Published var error: String?
+    /// Set by a return, so the check-in screen doesn't pop straight back up. Cleared when the app is left.
+    var quietAfterReturn = false
 
     /// Every time the app comes to the front: refresh, and if nobody is checked in, ask who it is.
     func becameActive() async {
         guard enrolled else { return }
         await run { try await Api.state() }
-        if enrolled && state?.holder == nil { showCheckIn = true }
+        if state?.holder == nil && !quietAfterReturn { askWho() }
+    }
+
+    func askWho() {
+        guard enrolled, !showCheckIn else { return }
+        error = nil
+        showCheckIn = true
     }
 
     func refresh() async {
@@ -58,8 +68,14 @@ final class AppModel: ObservableObject {
         if error == nil { showCheckIn = false }
     }
 
-    func giveBack() async {
-        await run { try await Api.giveBack() }
+    func addAndCheckout(name: String) async {
+        await run { try await Api.checkoutNew(name: name) }
+        if error == nil { showCheckIn = false }
+    }
+
+    func giveBack(office: DTOffice? = nil) async {
+        quietAfterReturn = true
+        await run { try await Api.giveBack(office: office?.id) }
     }
 
     func enroll(server: String, key: String, name: String) async {
@@ -83,6 +99,7 @@ final class AppModel: ObservableObject {
         DTStore.shared.clear()
         state = nil
         enrolled = false
+        showCheckIn = false
         WidgetCenter.shared.reloadAllTimelines()
     }
 
@@ -94,7 +111,10 @@ final class AppModel: ObservableObject {
             error = nil
         } catch {
             self.error = error.localizedDescription
-            if !DTStore.shared.enrolled { enrolled = false } // removed on the server
+            if !DTStore.shared.enrolled { // removed on the server
+                enrolled = false
+                showCheckIn = false
+            }
         }
     }
 
@@ -149,7 +169,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     // Tapping "Who's using this iPhone?" opens the check-in sheet.
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
-        Task { @MainActor in AppModel.shared.showCheckIn = true }
+        Task { @MainActor in AppModel.shared.askWho() }
         completionHandler()
     }
 

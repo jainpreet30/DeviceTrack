@@ -23,18 +23,47 @@ struct CheckInIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        AppModel.shared.showCheckIn = true
+        AppModel.shared.askWho()
         return .result()
     }
 }
 
+/// An office in the Shortcuts picker, taken from the list the server last sent.
+struct OfficeEntity: AppEntity {
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Office"
+    static let defaultQuery = OfficeQuery()
+
+    let id: String
+    let name: String
+
+    var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(name)") }
+}
+
+struct OfficeQuery: EntityQuery {
+    private var all: [OfficeEntity] {
+        (DTStore.shared.state?.offices ?? []).map { OfficeEntity(id: $0.id, name: $0.name) }
+    }
+
+    func entities(for identifiers: [String]) async throws -> [OfficeEntity] {
+        all.filter { identifiers.contains($0.id) }
+    }
+
+    func suggestedEntities() async throws -> [OfficeEntity] { all }
+}
+
 struct ReturnDeviceIntent: AppIntent {
     static let title: LocalizedStringResource = "Return device in DeviceTrack"
-    static let description: IntentDescription? = IntentDescription("Marks this iPhone as returned (not checked out to anyone).")
+    static let description: IntentDescription? = IntentDescription("Marks this iPhone as returned. Set the office it's left in, or leave it empty to be asked each time.")
     static let openAppWhenRun: Bool = false
 
+    @Parameter(title: "Office")
+    var office: OfficeEntity?
+
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        let s = try await Api.giveBack()
+        if office == nil, !(DTStore.shared.state?.offices ?? []).isEmpty {
+            throw $office.needsValueError("Where are you leaving it?")
+        }
+        let s = try await Api.giveBack(office: office?.id)
         WidgetCenter.shared.reloadAllTimelines()
         return .result(dialog: IntentDialog(stringLiteral: s.summary))
     }
