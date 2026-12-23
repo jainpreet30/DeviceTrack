@@ -127,7 +127,7 @@ struct StatusView: View {
                     SetupStep(n: 2, title: "Office Wi-Fi automation",
                               detail: "Shortcuts → Automation → + → Wi-Fi → choose each office's network → Run Immediately → action “Update DeviceTrack location”. The server then knows the phone is in use, and sends a check-in reminder if nobody is checked in.")
                     SetupStep(n: 3, title: "Check in when testing starts",
-                              detail: "Shortcuts → Automation → + → App → choose the apps you test (or Settings) → Is Opened → Run Immediately → action “Check in to DeviceTrack”.")
+                              detail: "Shortcuts → Automation → + → App → choose the apps you test (or Settings) → Is Opened → Run Immediately → New Blank Automation. Add “Does this iPhone need check-in?”, then “If” (result is true), and put “Check in to DeviceTrack” inside the If. It only asks when nobody has the phone.")
                     SetupStep(n: 4, title: "Notifications",
                               detail: "Allow notifications for DeviceTrack so “Who's using this iPhone?” reminders arrive.")
                 }
@@ -172,63 +172,67 @@ private struct SetupStep: View {
 
 // MARK: - Check-in screen
 
-/// Full screen: pick your name from the dropdown, or add it. The name field sits near the top,
-/// so the keyboard never covers it, and the dropdown is a system menu, so nothing moves when it opens.
+/// Full screen: pick your name from a searchable dropdown, or, if it isn't there, create it and
+/// check out in one tap. The field sits near the top, so the keyboard never covers it.
 struct CheckInView: View {
     @EnvironmentObject var model: AppModel
     @State private var selectedId: String?
-    @State private var adding = false
-    @State private var newName = ""
-    @FocusState private var nameFocused: Bool
+    @State private var open = false
+    @State private var search = ""
+    @FocusState private var typing: Bool
+
+    private let rowHeight: CGFloat = 48
 
     /// Whoever already has the phone isn't offered again.
     private var users: [DTUser] { model.state?.otherUsers ?? [] }
     private var selected: DTUser? { users.first { $0.id == selectedId } }
-    private var cleanName: String {
-        newName.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    private var holderName: String? { model.state?.holder?.name }
+    private var query: String {
+        String(search.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(60))
+    }
+    private var matches: [DTUser] {
+        query.isEmpty ? users : users.filter { $0.name.localizedCaseInsensitiveContains(query) }
+    }
+    private var canCreate: Bool {
+        query.count >= 2
+            && !users.contains { same($0.name, query) }
+            && !same(holderName ?? "", query)
+    }
+    /// Shown under the names when there's nothing to tap there.
+    private var note: String? {
+        if canCreate { return nil }
+        if let holderName, same(holderName, query) { return "\(holderName) already has this iPhone" }
+        if !matches.isEmpty { return nil }
+        return query.isEmpty ? "Type your name to add it" : "Keep typing your full name"
     }
     private var subtitle: String {
-        [model.state?.holder.map { "Now with \($0.name)" }, model.state?.device.name, model.state?.office?.name]
+        [holderName.map { "Now with \($0)" }, model.state?.device.name, model.state?.office?.name]
             .compactMap { $0 }.joined(separator: "  ·  ")
     }
+
+    private func same(_ a: String, _ b: String) -> Bool { a.caseInsensitiveCompare(b) == .orderedSame }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("Who's using\nthis iPhone?").font(.largeTitle.bold()).foregroundStyle(.white)
             Text(subtitle).font(.subheadline).foregroundStyle(Look.muted).padding(.top, 8)
 
-            Text(adding ? "ADD YOUR NAME" : "YOUR NAME")
+            Text("YOUR NAME")
                 .font(.caption.bold()).foregroundStyle(Look.muted)
                 .padding(.top, 28).padding(.bottom, 8)
-            if adding { addField } else { nameMenu }
+            nameField
+            if open { dropdown.padding(.top, 8) }
 
-            if let error = model.error {
+            if !open, let error = model.error {
                 Text(error).font(.subheadline).foregroundStyle(.red).padding(.top, 12)
-            } else if users.isEmpty && !adding {
-                Text("Couldn't load names. Check Wi-Fi, or add your name.")
+            } else if !open && users.isEmpty {
+                Text("Couldn't load names. Check Wi-Fi, or open the list and type your name.")
                     .font(.subheadline).foregroundStyle(Look.muted).padding(.top, 12)
             }
 
-            Spacer(minLength: 16)
+            Spacer(minLength: 12)
 
-            if !adding {
-                Button {
-                    if let user = selected { Task { await model.checkout(user) } }
-                } label: {
-                    Text(model.busy && selected != nil ? "Checking out…" : "Check out").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(FilledButton())
-                .disabled(model.busy || selected == nil)
-            }
-            HStack {
-                Button(adding ? "← Back to list" : "+ Add my name") { setAdding(!adding) }
-                    .foregroundStyle(Look.accent)
-                Spacer()
-                Button("Just looking") { model.showCheckIn = false }
-                    .foregroundStyle(Look.muted)
-            }
-            .font(.subheadline.bold())
-            .padding(.vertical, 14)
+            if !typing { bottomBar } // leaves the room to the list while the keyboard is up
         }
         .padding(.horizontal, 24)
         .padding(.top, 24)
@@ -237,64 +241,114 @@ struct CheckInView: View {
         .preferredColorScheme(.dark)
     }
 
-    private var nameMenu: some View {
-        Menu {
-            Picker("Your name", selection: $selectedId) {
-                ForEach(users) { user in
-                    Text(user.name).tag(Optional(user.id))
-                }
-            }
-        } label: {
+    private var nameField: some View {
+        Button { setOpen(!open) } label: {
             HStack {
                 Text(selected?.name ?? "Select your name")
                     .foregroundStyle(selected == nil ? Look.muted : Color.white)
                     .lineLimit(1)
                 Spacer()
-                Image(systemName: "chevron.down").font(.footnote.bold()).foregroundStyle(Look.muted)
+                Image(systemName: open ? "chevron.up" : "chevron.down").font(.footnote.bold()).foregroundStyle(Look.muted)
             }
             .padding(.horizontal, 16)
             .frame(minHeight: 54)
             .background(Look.field, in: RoundedRectangle(cornerRadius: Look.radius))
+            .overlay(RoundedRectangle(cornerRadius: Look.radius).stroke(open ? Look.accent : Color.clear))
             .contentShape(Rectangle())
         }
-        .disabled(model.busy || users.isEmpty)
+        .buttonStyle(.plain)
+        .disabled(model.busy)
     }
 
-    private var addField: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private var dropdown: some View {
+        VStack(spacing: 0) {
             HStack(spacing: 10) {
-                TextField("Your full name", text: $newName)
-                    .textContentType(.name)
+                Image(systemName: "magnifyingglass").foregroundStyle(Look.muted)
+                TextField("Search or type a new name", text: $search)
                     .textInputAutocapitalization(.words)
                     .autocorrectionDisabled()
                     .submitLabel(.done)
-                    .focused($nameFocused)
-                    .onSubmit(add)
+                    .focused($typing)
+                    .onSubmit { submitSearch() }
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 54)
-                    .background(Look.field, in: RoundedRectangle(cornerRadius: Look.radius))
-                    .overlay(RoundedRectangle(cornerRadius: Look.radius).stroke(Look.accent))
-                Button(model.busy ? "Adding…" : "Add", action: add)
-                    .buttonStyle(FilledButton())
-                    .disabled(model.busy || cleanName.count < 2)
             }
-            Text("You'll be added to the list and checked out.").font(.footnote).foregroundStyle(Look.muted)
+            .padding(.horizontal, 16)
+            .frame(height: 52)
+            Divider()
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(matches) { user in
+                        row(user.id == selectedId ? "✓  \(user.name)" : user.name,
+                            color: user.id == selectedId ? Look.accent : Color.white) { select(user) }
+                    }
+                    if canCreate {
+                        row("+  Create “\(query)” and check out", color: Look.accent) { create() }
+                    } else if let note {
+                        Text(note).foregroundStyle(Look.muted)
+                            .padding(.horizontal, 16)
+                            .frame(maxWidth: .infinity, minHeight: rowHeight, alignment: .leading)
+                    }
+                }
+            }
+            .frame(maxHeight: CGFloat(matches.count + (canCreate || note != nil ? 1 : 0)) * rowHeight)
         }
-        .onAppear { nameFocused = true }
+        .background(Look.field, in: RoundedRectangle(cornerRadius: Look.radius))
+        .clipShape(RoundedRectangle(cornerRadius: Look.radius))
     }
 
-    private func setAdding(_ on: Bool) {
-        model.error = nil
-        newName = ""
-        nameFocused = false
-        adding = on
+    private func row(_ title: String, color: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).foregroundStyle(color).lineLimit(1).truncationMode(.middle)
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, minHeight: rowHeight, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
-    private func add() {
-        let name = cleanName
-        guard !model.busy, name.count >= 2 else { return }
-        nameFocused = false
+    private var bottomBar: some View {
+        VStack(spacing: 0) {
+            Button {
+                if let user = selected {
+                    setOpen(false)
+                    Task { await model.checkout(user) }
+                }
+            } label: {
+                Text(model.busy && !open ? "Please wait…" : "Check out").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(FilledButton())
+            .disabled(model.busy || selected == nil)
+            Button("Just looking · 5 min") { model.snooze() }
+                .foregroundStyle(Look.muted)
+                .font(.subheadline.bold())
+                .padding(.vertical, 14)
+                .disabled(model.busy)
+        }
+    }
+
+    private func setOpen(_ on: Bool) {
+        if on { model.error = nil }
+        typing = false
+        search = ""
+        open = on
+    }
+
+    private func select(_ user: DTUser) {
+        selectedId = user.id
+        setOpen(false)
+    }
+
+    private func create() {
+        let name = query
+        guard canCreate, !model.busy else { return }
+        selectedId = nil
+        setOpen(false)
         Task { await model.addAndCheckout(name: name) }
+    }
+
+    /// Done on the keyboard: pick the only match, or create the name when nobody matches.
+    private func submitSearch() {
+        if query.isEmpty { return }
+        if matches.count == 1 { select(matches[0]) } else if matches.isEmpty { create() }
     }
 }

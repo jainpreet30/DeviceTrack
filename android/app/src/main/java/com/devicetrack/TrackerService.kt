@@ -260,7 +260,7 @@ class TrackerService : Service() {
                 }.onFailure {
                     overlay.showError(
                         if (it is ApiException) it.message ?: "The server refused that name."
-                        else "No connection — adding a new name needs Wi-Fi or data. Try again, or tap “Just a quick look”.",
+                        else "No connection — adding a new name needs Wi-Fi or data. Try again, or tap “Quick look”.",
                     )
                 }
             }

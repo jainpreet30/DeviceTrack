@@ -150,7 +150,7 @@ On each iPhone (about 3 minutes). The app's status screen lists these steps too:
 1. Open DeviceTrack, enroll, and allow notifications.
 2. **Lock Screen widget:** long-press the Lock Screen → Customize → add **DeviceTrack**. It shows the holder before unlocking, and tapping it opens check-in.
 3. **Shortcuts → Automation → + → Wi-Fi**: pick the Office A network and the Office B network. Choose **Run Immediately**, then the action **Update DeviceTrack location**.
-4. Optional: **Shortcuts → Automation → + → App**: pick the apps you test. Choose **Is Opened → Run Immediately**, then the action **Check in to DeviceTrack**.
+4. Optional: **Shortcuts → Automation → + → App**: pick the apps you test. Choose **Is Opened → Run Immediately → New Blank Automation**. Add **Does this iPhone need check-in?**, then **If** (result is true) with **Check in to DeviceTrack** inside it. It only asks when nobody has the phone.
 5. Optional: **Shortcuts → Automation → + → Charger → Is Connected**, then the action **Return device in DeviceTrack**. Set its **Office** if the charger never moves; leave it empty to be asked each time.
 
 ## Limits worth knowing

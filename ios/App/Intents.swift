@@ -16,6 +16,23 @@ struct UpdateLocationIntent: AppIntent {
     }
 }
 
+/// Yes/no for an "If" in Shortcuts, so an automation only opens check-in when nobody has the phone.
+struct NeedsCheckInIntent: AppIntent {
+    static let title: LocalizedStringResource = "Does this iPhone need check-in?"
+    static let description: IntentDescription? = IntentDescription(
+        "True when nobody is checked in. False when someone has this iPhone, or for 5 minutes after “Just looking”.")
+    static let openAppWhenRun: Bool = false
+
+    func perform() async throws -> some IntentResult & ReturnsValue<Bool> {
+        let store = DTStore.shared
+        guard store.enrolled, !store.snoozed else { return .result(value: false) }
+        // Offline: go by the last known state rather than failing the automation.
+        let fresh = try? await Api.state()
+        let state = fresh ?? store.state
+        return .result(value: store.enrolled && state?.holder == nil)
+    }
+}
+
 struct CheckInIntent: AppIntent {
     static let title: LocalizedStringResource = "Check in to DeviceTrack"
     static let description: IntentDescription? = IntentDescription("Opens DeviceTrack and asks who is using this iPhone.")

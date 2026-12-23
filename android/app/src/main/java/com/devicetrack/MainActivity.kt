@@ -36,6 +36,13 @@ class MainActivity : Activity() {
     private lateinit var prefs: Prefs
     private lateinit var api: Api
     private lateinit var content: LinearLayout
+    private val checkIn by lazy {
+        CheckInOverlay(
+            this, activity = this,
+            onPick = { u -> checkOutWith { api.checkout(u.id) } },
+            onAddName = { name -> checkOutWith { api.checkoutNew(name) } },
+        )
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -211,6 +218,7 @@ class MainActivity : Activity() {
             runOnUiThread {
                 r.onFailure { if (!prefs.enrolled) render() }
                 if (r.isSuccess) render()
+                if (r.isSuccess && checkIn.isShowing) checkIn.show(r.getOrNull()) // newest names
             }
         }
     }
@@ -231,43 +239,37 @@ class MainActivity : Activity() {
             .show()
     }
 
+    /** Check out / Switch user: the same screen as after unlock, opened inside the app. */
     private fun pickDeveloper() {
-        val s = prefs.state()
-        // The person who already has the phone isn't offered again.
-        val users = s?.users.orEmpty().filter { it.id != s?.holderId }.sortedBy { it.name.lowercase() }
-        if (users.isEmpty()) {
-            AlertDialog.Builder(this).setMessage("Couldn't load the developer list. Check the network, or add your name.")
-                .setPositiveButton("Add my name") { _, _ -> addMyName() }
-                .setNegativeButton("Close", null).show()
-            refresh()
-            return
-        }
-        var picked = -1
-        AlertDialog.Builder(this)
-            .setTitle(s?.holderName?.let { "Who's taking it from $it?" } ?: "Who's using this phone?")
-            .setSingleChoiceItems(users.map { it.name }.toTypedArray(), -1) { _, i -> picked = i }
-            .setPositiveButton("Check out") { _, _ -> if (picked >= 0) act { api.checkout(users[picked].id) } }
-            .setNeutralButton("My name isn't listed") { _, _ -> addMyName() }
-            .setNegativeButton("Cancel", null)
-            .show()
+        checkIn.show(prefs.state())
+        refresh()
     }
 
-    private fun addMyName() {
-        val input = EditText(this).apply {
-            hint = "Your full name"
-            setSingleLine()
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS
-        }
-        val wrap = android.widget.FrameLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(input) }
-        AlertDialog.Builder(this)
-            .setTitle("Add your name")
-            .setView(wrap)
-            .setPositiveButton("Add me and check out") { _, _ ->
-                val name = input.text.toString().trim().replace(Regex("\\s+"), " ")
-                if (name.length >= 2) act { api.checkoutNew(name) }
+    private fun checkOutWith(call: () -> DtState) {
+        thread {
+            val r = runCatching(call)
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                r.onSuccess {
+                    checkIn.dismiss()
+                    render()
+                    Toast.makeText(this, "Checked out to ${it.holderName ?: "you"}", Toast.LENGTH_SHORT).show()
+                    TrackerService.start(this, TrackerService.ACTION_REFRESH)
+                }.onFailure {
+                    if (!prefs.enrolled) {
+                        checkIn.dismiss()
+                        render()
+                    } else {
+                        checkIn.showError(if (it is ApiException) it.message ?: "The server refused." else "No connection. Check the Wi-Fi and try again.")
+                    }
+                }
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+        }
+    }
+
+    override fun onDestroy() {
+        checkIn.dismiss()
+        super.onDestroy()
     }
 
     /** Run a server call in the background, then redraw. */

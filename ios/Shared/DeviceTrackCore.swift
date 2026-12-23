@@ -79,10 +79,17 @@ final class DTStore {
         set { d.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: "state") }
     }
 
+    /// "Just looking" was tapped: automations don't ask again until this time.
+    var snoozedUntil: Date? {
+        get { d.object(forKey: "snoozedUntil") as? Date }
+        set { d.set(newValue, forKey: "snoozedUntil") }
+    }
+    var snoozed: Bool { snoozedUntil.map { $0 > Date() } ?? false }
+
     var enrolled: Bool { !serverURL.isEmpty && !token.isEmpty }
 
     func clear() {
-        for key in ["serverURL", "token", "state"] { d.removeObject(forKey: key) }
+        for key in ["serverURL", "token", "state", "snoozedUntil"] { d.removeObject(forKey: key) }
     }
 }
 
@@ -155,7 +162,9 @@ enum Api {
     static func giveBack(office: String? = nil) async throws -> DTState {
         var body: [String: Any] = [:]
         if let office { body["office"] = office }
-        return keep(try await call("POST", "/return", body: body))
+        let s: DTState = try await call("POST", "/return", body: body)
+        DTStore.shared.snoozedUntil = nil // the next person gets asked
+        return keep(s)
     }
 
     static func registerPush(token: String, env: String) async throws {

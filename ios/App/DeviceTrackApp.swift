@@ -68,6 +68,12 @@ final class AppModel: ObservableObject {
         if error == nil { showCheckIn = false }
     }
 
+    /// "Just looking": close the screen, and keep automations quiet for 5 minutes.
+    func snooze() {
+        DTStore.shared.snoozedUntil = Date(timeIntervalSinceNow: 5 * 60)
+        showCheckIn = false
+    }
+
     func addAndCheckout(name: String) async {
         await run { try await Api.checkoutNew(name: name) }
         if error == nil { showCheckIn = false }
