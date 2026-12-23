@@ -85,7 +85,7 @@ struct DeviceTrackWidget: Widget {
             DTWidgetView(entry: entry)
         }
         .configurationDisplayName("Who has this phone")
-        .description("Shows who has this test iPhone. Tap to check in.")
+        .description("Shows who has this test device. Tap to check in.")
         .supportedFamilies([.accessoryRectangular, .accessoryInline, .accessoryCircular, .systemSmall])
     }
 }
