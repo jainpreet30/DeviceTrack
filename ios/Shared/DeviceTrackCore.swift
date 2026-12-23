@@ -4,7 +4,7 @@ import Foundation
 enum DT {
     /// App Group shared with the widget. Set in project.yml (APP_GROUP_ID).
     static let appGroup: String =
-        (Bundle.main.object(forInfoDictionaryKey: "DTAppGroup") as? String) ?? "group.com.example.devicetrack"
+        (Bundle.main.object(forInfoDictionaryKey: "DTAppGroup") as? String) ?? "group.com.testscenario.devicetrack.ios"
     static var defaults: UserDefaults { UserDefaults(suiteName: appGroup) ?? .standard }
 }
 
