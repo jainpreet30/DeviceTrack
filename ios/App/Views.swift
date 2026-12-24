@@ -157,7 +157,7 @@ struct StatusView: View {
                     SetupStep(n: 2, title: "Office Wi-Fi automation",
                               detail: "Shortcuts → Automation → + → Wi-Fi → choose each office's network → Run Immediately → action “Update DeviceTrack location”. The server then knows the phone is in use, and sends a check-in reminder if nobody is checked in.")
                     SetupStep(n: 3, title: "Check in when testing starts",
-                              detail: "Shortcuts → Automation → + → App → choose the apps you test (or Settings) → Is Opened → Run Immediately → New Blank Automation. Add “Does this device need check-in?”, then “If” (result is true), and put “Check in to DeviceTrack” inside the If. It only asks when nobody has the phone.")
+                              detail: "Shortcuts → Automation → + → App → choose the apps you test (or Settings) → Is Opened → Run Immediately → New Blank Automation. On iOS 26 or later, add “Require check-in”. On older versions, add “Does this device need check-in?”, then “If” (result is true), and put “Check in to DeviceTrack” inside the If. It only asks when nobody has the \(DT.kind). Don't choose DeviceTrack or Shortcuts.")
                     SetupStep(n: 4, title: "Notifications",
                               detail: "Allow notifications for DeviceTrack so “Who's using this \(DT.kind)?” reminders arrive.")
                     SetupStep(n: 5, title: "Lock after returning",

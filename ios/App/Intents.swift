@@ -25,15 +25,39 @@ struct NeedsCheckInIntent: AppIntent {
     static let openAppWhenRun: Bool = false
 
     func perform() async throws -> some IntentResult & ReturnsValue<Bool> {
-        let store = DTStore.shared
-        guard store.enrolled, !store.snoozed else { return .result(value: false) }
-        // Offline: go by the last known state rather than failing the automation.
-        let fresh = try? await Api.heartbeat(inUse: true)
-        if let fresh { StillUsing.restart(fresh) }
-        let state = fresh ?? store.state
-        return .result(value: store.enrolled && state?.holder == nil)
+        .result(value: await checkInNeeded())
     }
 }
+
+/// Does nobody have this device? Runs each time a chosen app opens, so it must be quick, also offline.
+private func checkInNeeded() async -> Bool {
+    let store = DTStore.shared
+    guard store.enrolled, !store.snoozed else { return false }
+    // Something is waiting to be sent: this device knows better than the server.
+    if store.queue.isEmpty, let fresh = try? await Api.heartbeat(inUse: true, timeout: 3) { StillUsing.restart(fresh) }
+    return store.enrolled && store.state?.holder == nil // the last known answer when offline
+}
+
+#if compiler(>=6.2)
+/// The whole check in one action: opens DeviceTrack only when nobody has the device. Before iOS 26 an action
+/// can't decide that by itself without a confirmation, so older versions use the "If" above.
+@available(iOS 26.0, *)
+struct RequireCheckInIntent: AppIntent {
+    static let title: LocalizedStringResource = "Require check-in"
+    static let description: IntentDescription? = IntentDescription(
+        "Opens DeviceTrack when nobody is checked in, and does nothing otherwise. Use it in an automation that runs when a test app is opened.")
+    static var supportedModes: IntentModes { [.background, .foreground(.dynamic)] }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        if await checkInNeeded() {
+            try await continueInForeground(alwaysConfirm: false)
+            AppModel.shared.askWho()
+        }
+        return .result()
+    }
+}
+#endif
 
 struct CheckInIntent: AppIntent {
     static let title: LocalizedStringResource = "Check in to DeviceTrack"

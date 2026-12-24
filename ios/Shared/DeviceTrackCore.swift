@@ -248,11 +248,11 @@ private enum Line {
 enum Api {
     private static func call<T: Decodable>(
         _ method: String, _ path: String, body: [String: Any]? = nil,
-        auth: Bool = true, base: String? = nil
+        auth: Bool = true, base: String? = nil, timeout: TimeInterval = 10
     ) async throws -> T {
         let root = (base ?? DTStore.shared.serverURL).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard let url = URL(string: root + "/api" + path) else { throw ApiError(message: "Invalid server URL") }
-        var req = URLRequest(url: url, timeoutInterval: 10)
+        var req = URLRequest(url: url, timeoutInterval: timeout)
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if auth { req.setValue("Bearer \(DTStore.shared.token)", forHTTPHeaderField: "Authorization") }
@@ -336,12 +336,12 @@ enum Api {
     /// `trigger: "automation"` tells the server the phone is being used (a Shortcuts automation ran),
     /// so it can send a "Who's using this iPhone?" push when nobody is checked in.
     /// `inUse`: someone is using it right now, so the time until it's returned for lack of use starts again.
-    static func heartbeat(trigger: String? = nil, inUse: Bool = false) async throws -> DTState {
+    static func heartbeat(trigger: String? = nil, inUse: Bool = false, timeout: TimeInterval = 10) async throws -> DTState {
         try await Line.run {
             try await flush()
             var body: [String: Any] = ["inUse": inUse]
             if let trigger { body["trigger"] = trigger }
-            return keep(try await call("POST", "/heartbeat", body: body))
+            return keep(try await call("POST", "/heartbeat", body: body, timeout: timeout))
         }
     }
 

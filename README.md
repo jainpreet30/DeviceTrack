@@ -151,7 +151,7 @@ On each iPhone or iPad (about 3 minutes). The app's status screen lists these st
 1. Open DeviceTrack, enroll, and allow notifications.
 2. **Lock Screen widget:** long-press the Lock Screen → Customize → add **DeviceTrack**. It shows the holder before unlocking, and tapping it opens check-in.
 3. **Shortcuts → Automation → + → Wi-Fi**: pick the Office A network and the Office B network. Choose **Run Immediately**, then the action **Update DeviceTrack location**.
-4. Optional: **Shortcuts → Automation → + → App**: pick the apps you test. Choose **Is Opened → Run Immediately → New Blank Automation**. Add **Does this device need check-in?**, then **If** (result is true) with **Check in to DeviceTrack** inside it. It only asks when nobody has the phone.
+4. Optional: **Shortcuts → Automation → + → App**: pick the apps you test. Choose **Is Opened → Run Immediately → New Blank Automation**. On iOS 26 or later, add the single action **Require check-in**. On older versions, add **Does this device need check-in?**, then **If** (result is true) with **Check in to DeviceTrack** inside it. Leave out DeviceTrack and Shortcuts themselves. It only asks when nobody has the phone.
 5. Optional: **Shortcuts → Automation → + → Charger → Is Connected**, then the action **Return device in DeviceTrack**. Set its **Office** if the charger never moves; leave it empty to be asked each time.
 6. Optional, **lock after returning:** iOS only allows this through Shortcuts. Make a shortcut named exactly **DeviceTrack Return** with **Set Wi-Fi** (Off) and **Lock Screen**, and one named **DeviceTrack Check In** with **Set Wi-Fi** (On). Then turn on **Lock after returning** in the app.
 

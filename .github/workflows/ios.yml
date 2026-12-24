@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -33,6 +33,12 @@ jobs:
             exit 1
           fi
           grep -E "warning:" build.log | grep "/ios/" | sort -u || true
+      - name: Check the Shortcuts actions
+        run: |
+          file=$(find ios/build/Build/Products -path '*DeviceTrack.app/Metadata.appintents/extract.actionsdata' | head -1)
+          for a in RequireCheckInIntent NeedsCheckInIntent CheckInIntent ReturnDeviceIntent UpdateLocationIntent; do
+            grep -q "$a" "$file" && echo "::notice::Shortcuts action found: $a" || { echo "::error::Shortcuts action missing: $a"; exit 1; }
+          done
       - name: Start a test server
         working-directory: server
         env:
