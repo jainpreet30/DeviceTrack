@@ -1,0 +1,83 @@
+# Builds the iPhone/iPad app and opens it in both simulators, against a throwaway server.
+# This proves it compiles and starts. It isn't signed, so it can't be installed on a real device.
+name: iOS build
+on:
+  workflow_dispatch:
+  push:
+    paths: [ios/**, .github/workflows/ios.yml]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Create the Xcode project
+        working-directory: ios
+        run: |
+          brew install --quiet xcodegen
+          xcodegen
+          xcodebuild -version
+      - name: Build
+        working-directory: ios
+        run: |
+          set -o pipefail
+          if ! xcodebuild -project DeviceTrack.xcodeproj -scheme DeviceTrack -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build ONLY_ACTIVE_ARCH=NO ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO build > build.log 2>&1; then
+            grep -E "error:" build.log | sort -u | head -10 | sed -E -e 's#^.*/ios/([^:]+):([0-9]+):[0-9]+: error: (.*)#::error file=ios/\1,line=\2::\1:\2 \3#' -e '/^::error/!s#^#::error::#'
+            tail -40 build.log
+            exit 1
+          fi
+          grep -E "warning:" build.log | grep "/ios/" | sort -u || true
+      - name: Start a test server
+        working-directory: server
+        env:
+          PORT: 3100
+          ENROLL_KEY: ci-only
+          CHAT_PLATFORM: none
+          OFFICES: '[{"id":"305","name":"Office 305"},{"id":"411","name":"Office 411"}]'
+          DEVELOPERS: Asha Rao,Ben Lee
+        run: |
+          npm ci --silent
+          nohup npm start > ../server.log 2>&1 &
+          for i in $(seq 30); do curl -sf http://localhost:3100/health && exit 0; sleep 1; done
+          cat ../server.log; exit 1
+      - name: Open it on iPhone and iPad
+        run: |
+          mkdir -p shots
+          app=ios/build/Build/Products/Debug-iphonesimulator/DeviceTrack.app
+          id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
+          api() { curl -sf -X POST "http://localhost:3100/api$1" -H 'Content-Type: application/json' -H "Authorization: Bearer $token" -d "$2"; }
+          failed=0
+          for kind in iPhone iPad; do
+            udid=$(xcrun simctl list devices available -j | jq -r --arg k "$kind" '[.devices[][] | select(.name | startswith($k))][0].udid')
+            token=""
+            token=$(api /enroll "{\"enrollKey\":\"ci-only\",\"platform\":\"ios\",\"name\":\"Test $kind\",\"model\":\"$kind\"}" | jq -r .token)
+            xcrun simctl bootstatus "$udid" -b > /dev/null
+            xcrun simctl install "$udid" "$app"
+            for screen in checkin status; do
+              [ $screen = status ] && api /checkout-new '{"name":"Asha Rao"}' > /dev/null
+              # Settings passed as launch arguments stand in for enrolling by hand.
+              xcrun simctl launch --terminate-running-process "$udid" "$id" -serverURL http://localhost:3100 -token "$token"
+              sleep 20
+              xcrun simctl io "$udid" screenshot "shots/$kind-$screen.png"
+              if xcrun simctl spawn "$udid" launchctl list | grep -q "$id"; then echo "::notice::$kind $screen screen: running"
+              else echo "::error::$kind $screen screen: the app stopped"; failed=1; fi
+            done
+            seen=$(curl -sf http://localhost:3100/api/state -H "Authorization: Bearer $token" | jq -c '.holder.name')
+            echo "::notice::$kind holder on the server: $seen"
+            xcrun simctl shutdown "$udid"
+          done
+          exit $failed
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-and-logs
+          path: |
+            shots
+            server.log
+            ios/build.log
