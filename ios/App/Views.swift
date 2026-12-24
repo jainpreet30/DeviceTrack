@@ -28,21 +28,22 @@ struct EnrollView: View {
                     .font(.callout).foregroundStyle(.secondary)
                 TextField("https://devicetrack.example.com", text: $server)
                     .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                SecureField("Enrollment key", text: $key)
-                TextField("Device name, e.g. iPhone 13 (QA)", text: $name)
+                    .limit($server, to: DTLimits.other)
+                SecureField("Enrollment key", text: $key).limit($key, to: DTLimits.other)
+                TextField("Device name, e.g. \(DT.kind) 13 (QA)", text: $name).limit($name, to: DTLimits.device)
             }
             if let error = model.error {
                 Section { Text(error).foregroundStyle(.red) }
             }
             Section {
-                Button(model.busy ? "Enrolling…" : "Enroll this iPhone") {
+                Button(model.busy ? "Enrolling…" : "Enroll this \(DT.kind)") {
                     let url = server.hasPrefix("http") ? server : "https://\(server)"
                     Task { await model.enroll(server: url, key: key, name: name) }
                 }
                 .disabled(model.busy || server.isEmpty || key.isEmpty || name.isEmpty)
             }
         }
-        .navigationTitle("Set up this iPhone")
+        .navigationTitle("Set up this \(DT.kind)")
     }
 }
 
@@ -50,10 +51,19 @@ struct EnrollView: View {
 
 private enum Look {
     static let accent = Color(red: 0.23, green: 0.51, blue: 0.96)
-    static let page = Color(red: 0.09, green: 0.11, blue: 0.14)
-    static let field = Color(red: 0.13, green: 0.16, blue: 0.21)
-    static let muted = Color(red: 0.58, green: 0.63, blue: 0.69)
+    static let page = Color(.systemGroupedBackground)
+    static let field = Color(.secondarySystemGroupedBackground)
+    static let muted = Color(.secondaryLabel)
     static let radius: CGFloat = 12
+}
+
+private extension View {
+    /// Stops typing (or pasting) at `max` characters.
+    func limit(_ text: Binding<String>, to max: Int) -> some View {
+        onChange(of: text.wrappedValue) { _, new in
+            if new.count > max { text.wrappedValue = String(new.prefix(max)) }
+        }
+    }
 }
 
 private struct FilledButton: ButtonStyle {
@@ -76,6 +86,7 @@ struct StatusView: View {
     @EnvironmentObject var model: AppModel
     @State private var confirmUnenroll = false
     @State private var pickOffice = false
+    @State private var lockAfterReturn = DTStore.shared.lockAfterReturn
 
     private var held: Bool { model.state?.holder != nil }
     private var offices: [DTOffice] { model.state?.offices ?? [] }
@@ -89,8 +100,25 @@ struct StatusView: View {
                         .foregroundStyle(held ? Color.orange : Color.green)
                         .padding(.horizontal, 10).padding(.vertical, 4)
                         .background((held ? Color.orange : Color.green).opacity(0.14), in: Capsule())
-                    Text(model.state?.holder.map { "With \($0.name)" } ?? "Nobody has it").font(.title2.bold())
-                    Text(model.state?.place ?? "Office unknown").font(.subheadline).foregroundStyle(.secondary)
+                    // Who has it, at a glance: a big initials circle, the name, then the office and since when.
+                    HStack(spacing: 14) {
+                        Text(model.state?.holder?.initials ?? "✓")
+                            .font(.title2.bold()).foregroundStyle(.white)
+                            .frame(width: 60, height: 60)
+                            .background(held ? Look.accent : Color.green, in: Circle())
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(model.state?.holder?.name ?? "Free to use")
+                                .font(.title.bold()).lineLimit(2).minimumScaleFactor(0.8)
+                            Text([model.state?.place ?? "Office unknown", model.state?.holder?.sinceText.map { "since \($0)" }]
+                                .compactMap { $0 }.joined(separator: "  ·  "))
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.top, 6)
+                    if model.waitingToSend {
+                        Text("Offline · saved, will send when back online")
+                            .font(.footnote).foregroundStyle(.orange)
+                    }
                     HStack(spacing: 10) {
                         Button { model.askWho() } label: {
                             Text(held ? "Switch user" : "Check out").frame(maxWidth: .infinity)
@@ -104,13 +132,9 @@ struct StatusView: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .confirmationDialog("Where are you leaving it?", isPresented: $pickOffice, titleVisibility: .visible) {
-                                ForEach(offices) { office in
-                                    Button(office.name) { Task { await model.giveBack(office: office) } }
-                                }
-                            }
                         }
                     }
+                    .frame(maxWidth: 480) // not stretched across an iPad
                     .disabled(model.busy)
                     .padding(.top, 8)
                 }
@@ -119,17 +143,27 @@ struct StatusView: View {
             if let error = model.error {
                 Section { Text(error).foregroundStyle(.red) }
             }
+            if let notice = model.notice {
+                Section {
+                    Text(notice).foregroundStyle(.red)
+                    Button("OK") { model.notice = nil }
+                }
+            }
 
             Section {
-                DisclosureGroup("Set up on this iPhone (once)") {
+                DisclosureGroup("Set up on this \(DT.kind) (once)") {
                     SetupStep(n: 1, title: "Lock Screen widget",
                               detail: "Long-press the Lock Screen → Customize → Lock Screen → tap the widget area → add “DeviceTrack”. Everyone sees who has the phone before unlocking it, and tapping it opens check-in.")
                     SetupStep(n: 2, title: "Office Wi-Fi automation",
                               detail: "Shortcuts → Automation → + → Wi-Fi → choose each office's network → Run Immediately → action “Update DeviceTrack location”. The server then knows the phone is in use, and sends a check-in reminder if nobody is checked in.")
                     SetupStep(n: 3, title: "Check in when testing starts",
-                              detail: "Shortcuts → Automation → + → App → choose the apps you test (or Settings) → Is Opened → Run Immediately → New Blank Automation. Add “Does this device need check-in?”, then “If” (result is true), and put “Check in to DeviceTrack” inside the If. It only asks when nobody has the phone.")
+                              detail: "Shortcuts → Automation → + → App → choose the apps you test (or Settings) → Is Opened → Run Immediately → New Blank Automation. On iOS 26 or later, add “Require check-in”. On older versions, add “Does this device need check-in?”, then “If” (result is true), and put “Check in to DeviceTrack” inside the If. It only asks when nobody has the \(DT.kind). Don't choose DeviceTrack or Shortcuts.")
                     SetupStep(n: 4, title: "Notifications",
-                              detail: "Allow notifications for DeviceTrack so “Who's using this iPhone?” reminders arrive.")
+                              detail: "Allow notifications for DeviceTrack so “Who's using this \(DT.kind)?” reminders arrive.")
+                    SetupStep(n: 5, title: "Lock after returning",
+                              detail: "Shortcuts → + → name it exactly “\(LockShortcut.returned)” → add “Set Wi-Fi” (Off), then “Lock Screen”. Make a second one named “\(LockShortcut.checkedIn)” with “Set Wi-Fi” (On). Then turn this on:")
+                    Toggle("Lock after returning", isOn: $lockAfterReturn)
+                        .onChange(of: lockAfterReturn) { _, on in DTStore.shared.lockAfterReturn = on }
                 }
             }
 
@@ -139,15 +173,26 @@ struct StatusView: View {
                     Spacer()
                     Button("Unenroll", role: .destructive) { confirmUnenroll = true }
                         .buttonStyle(.borderless)
+                        // On the button itself: iPad shows this as a popover pointing at it.
+                        .confirmationDialog("Remove this \(DT.kind)'s DeviceTrack setup?", isPresented: $confirmUnenroll, titleVisibility: .visible) {
+                            Button("Unenroll", role: .destructive) { model.unenroll() }
+                        }
                 }
                 .font(.footnote)
             }
         }
         .navigationTitle(model.state?.device.name ?? "DeviceTrack")
         .refreshable { await model.refresh() }
-        .confirmationDialog("Remove this iPhone's DeviceTrack setup?", isPresented: $confirmUnenroll, titleVisibility: .visible) {
-            Button("Unenroll", role: .destructive) { model.unenroll() }
+        .fullScreenCover(isPresented: $pickOffice) {
+            ReturnView(selected: takenFrom).environmentObject(model)
         }
+    }
+
+    /// Where the phone was checked in, or else the holder's own office. Preselected when returning.
+    private var takenFrom: String? {
+        let holder = model.state?.holder?.id
+        return [model.state?.office?.id, model.state?.users.first { $0.id == holder }?.office]
+            .compactMap { $0 }.first { id in offices.contains { $0.id == id } }
     }
 
     /// Ask which office it's being left in; with no offices set up on the server, just return it.
@@ -170,14 +215,96 @@ private struct SetupStep: View {
     }
 }
 
+/// One button per office, side by side; the chosen one is filled in.
+private struct OfficeButtons: View {
+    let title: String
+    let offices: [DTOffice]
+    @Binding var selected: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.caption.bold()).foregroundStyle(Look.muted)
+            HStack(spacing: 10) {
+                ForEach(offices) { o in
+                    Button { selected = o.id } label: {
+                        Text(o.name).font(.body.bold()).foregroundStyle(selected == o.id ? Color.white : Color.primary).lineLimit(1)
+                            .frame(maxWidth: .infinity, minHeight: 52)
+                            .background(selected == o.id ? Look.accent : Look.field,
+                                        in: RoundedRectangle(cornerRadius: Look.radius))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected == o.id ? .isSelected : [])
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Return screen
+
+/// The counterpart of check-in. The office the phone was taken from is already selected.
+struct ReturnView: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State var selected: String?
+
+    private var offices: [DTOffice] { model.state?.offices ?? [] }
+    private var office: DTOffice? { offices.first { $0.id == selected } }
+    private var subtitle: String {
+        [model.state?.holder.map { "With \($0.name)" }, model.state?.device.name]
+            .compactMap { $0 }.joined(separator: "  ·  ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Returning\nthis \(DT.kind)?").font(.largeTitle.bold()).foregroundStyle(.primary)
+            Text(subtitle).font(.subheadline).foregroundStyle(Look.muted).lineLimit(2).padding(.top, 8)
+            OfficeButtons(title: "LEAVING IT IN", offices: offices, selected: $selected).padding(.top, 28)
+            if let error = model.error {
+                Text(error).font(.subheadline).foregroundStyle(.red).padding(.top, 12)
+            }
+            Spacer(minLength: 12)
+            Button {
+                Task {
+                    await model.giveBack(office: office)
+                    if model.error == nil { dismiss() }
+                }
+            } label: {
+                Text(model.busy ? "Returning…" : "Return").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(FilledButton())
+            .disabled(office == nil)
+            Button("Cancel") { dismiss() }
+                .foregroundStyle(Look.muted)
+                .font(.subheadline.bold())
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+        }
+        .disabled(model.busy)
+        .padding(.horizontal, 24)
+        .padding(.top, 24)
+        .frame(maxWidth: 560, maxHeight: .infinity, alignment: .topLeading) // a centred column on iPad
+        .frame(maxWidth: .infinity, alignment: .top)
+        .background(Look.page.ignoresSafeArea())
+        .preferredColorScheme(.light)
+        .onAppear { model.error = nil }
+    }
+}
+
 // MARK: - Check-in screen
 
-/// Full screen: pick your name from a searchable dropdown, or, if it isn't there, create it and
-/// check out in one tap. The field sits near the top, so the keyboard never covers it.
+/// Full screen: pick your name from a searchable dropdown, or, if it isn't there, create it. Then
+/// pick the office: the one from your last check-in is already selected. The field sits near the top, so the keyboard never covers it.
 struct CheckInView: View {
     @EnvironmentObject var model: AppModel
     @State private var selectedId: String?
+    /// A name that isn't on the server yet; added when they check out.
+    @State private var newName: String?
+    @State private var office: String?
     @State private var open = false
+    /// They opened the list or picked an office: stop suggesting a name.
+    @State private var touched = false
     @State private var search = ""
     @FocusState private var typing: Bool
 
@@ -186,25 +313,30 @@ struct CheckInView: View {
     /// Whoever already has the phone isn't offered again.
     private var users: [DTUser] { model.state?.otherUsers ?? [] }
     private var selected: DTUser? { users.first { $0.id == selectedId } }
+    private var offices: [DTOffice] { model.state?.offices ?? [] }
+    private var officePicked: Bool { offices.isEmpty || offices.contains { $0.id == office } }
+    private var nameChosen: Bool { selected != nil || newName != nil }
     private var holderName: String? { model.state?.holder?.name }
     private var query: String {
-        String(search.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(60))
+        String(search.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(DTLimits.person))
     }
     private var matches: [DTUser] {
         query.isEmpty ? users : users.filter { $0.name.localizedCaseInsensitiveContains(query) }
     }
     private var canCreate: Bool {
-        query.count >= 2
+        query.count >= 2 && DTLimits.validName(query)
             && !users.contains { same($0.name, query) }
             && !same(holderName ?? "", query)
     }
     /// Shown under the names when there's nothing to tap there.
     private var note: String? {
         if canCreate { return nil }
-        if let holderName, same(holderName, query) { return "\(holderName) already has this iPhone" }
+        if let holderName, same(holderName, query) { return "\(holderName) already has this \(DT.kind)" }
         if !matches.isEmpty { return nil }
+        if query.count >= 2 && !DTLimits.validName(query) { return "Use letters only, no emoji or symbols" }
         return query.isEmpty ? "Type your name to add it" : "Keep typing your full name"
     }
+    private var atLimit: Bool { search.count >= DTLimits.person }
     private var subtitle: String {
         [holderName.map { "Now with \($0)" }, model.state?.device.name, model.state?.office?.name]
             .compactMap { $0 }.joined(separator: "  ·  ")
@@ -214,7 +346,7 @@ struct CheckInView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Who's using\nthis iPhone?").font(.largeTitle.bold()).foregroundStyle(.white)
+            Text("Who's using\nthis \(DT.kind)?").font(.largeTitle.bold()).foregroundStyle(.primary)
             Text(subtitle).font(.subheadline).foregroundStyle(Look.muted).padding(.top, 8)
 
             Text("YOUR NAME")
@@ -222,10 +354,16 @@ struct CheckInView: View {
                 .padding(.top, 28).padding(.bottom, 8)
             nameField
             if open { dropdown.padding(.top, 8) }
+            if !open && !offices.isEmpty {
+                OfficeButtons(title: "OFFICE", offices: offices,
+                              selected: Binding(get: { office }, set: { office = $0; touched = true })).padding(.top, 20).disabled(model.busy)
+            }
 
             if !open, let error = model.error {
                 Text(error).font(.subheadline).foregroundStyle(.red).padding(.top, 12)
-            } else if !open && users.isEmpty {
+            } else if !open && nameChosen && !officePicked {
+                Text("Now pick your office.").font(.subheadline).foregroundStyle(Look.muted).padding(.top, 12)
+            } else if !open && !nameChosen && users.isEmpty {
                 Text("Couldn't load names. Check Wi-Fi, or open the list and type your name.")
                     .font(.subheadline).foregroundStyle(Look.muted).padding(.top, 12)
             }
@@ -234,18 +372,21 @@ struct CheckInView: View {
 
             if !typing { bottomBar } // leaves the room to the list while the keyboard is up
         }
+        .onAppear { suggest() }
+        .onChange(of: model.state?.lastHolderId) { _, _ in suggest() }
         .padding(.horizontal, 24)
         .padding(.top, 24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: 560, maxHeight: .infinity, alignment: .topLeading) // a centred column on iPad
+        .frame(maxWidth: .infinity, alignment: .top)
         .background(Look.page.ignoresSafeArea())
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(.light)
     }
 
     private var nameField: some View {
         Button { setOpen(!open) } label: {
             HStack {
-                Text(selected?.name ?? "Select your name")
-                    .foregroundStyle(selected == nil ? Look.muted : Color.white)
+                Text(selected?.name ?? newName.map { "\($0)  (new)" } ?? "Select your name")
+                    .foregroundStyle(nameChosen ? Color.primary : Look.muted)
                     .lineLimit(1)
                 Spacer()
                 Image(systemName: open ? "chevron.up" : "chevron.down").font(.footnote.bold()).foregroundStyle(Look.muted)
@@ -253,7 +394,7 @@ struct CheckInView: View {
             .padding(.horizontal, 16)
             .frame(minHeight: 54)
             .background(Look.field, in: RoundedRectangle(cornerRadius: Look.radius))
-            .overlay(RoundedRectangle(cornerRadius: Look.radius).stroke(open ? Look.accent : Color.clear))
+            .overlay(RoundedRectangle(cornerRadius: Look.radius).stroke(open ? Look.accent : Color(.separator)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -265,12 +406,13 @@ struct CheckInView: View {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Look.muted)
                 TextField("Search or type a new name", text: $search)
+                    .limit($search, to: DTLimits.person)
                     .textInputAutocapitalization(.words)
                     .autocorrectionDisabled()
                     .submitLabel(.done)
                     .focused($typing)
                     .onSubmit { submitSearch() }
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
             }
             .padding(.horizontal, 16)
             .frame(height: 52)
@@ -279,21 +421,28 @@ struct CheckInView: View {
                 VStack(spacing: 0) {
                     ForEach(matches) { user in
                         row(user.id == selectedId ? "✓  \(user.name)" : user.name,
-                            color: user.id == selectedId ? Look.accent : Color.white) { select(user) }
+                            color: user.id == selectedId ? Look.accent : Color.primary) { select(user) }
                     }
                     if canCreate {
-                        row("+  Create “\(query)” and check out", color: Look.accent) { create() }
+                        row(offices.isEmpty ? "+  Create “\(query)” and check out" : "+  Create “\(query)”", color: Look.accent) { create() }
                     } else if let note {
                         Text(note).foregroundStyle(Look.muted)
                             .padding(.horizontal, 16)
                             .frame(maxWidth: .infinity, minHeight: rowHeight, alignment: .leading)
                     }
+                    if atLimit {
+                        Text("Names can be up to \(DTLimits.person) characters").foregroundStyle(Look.muted)
+                            .padding(.horizontal, 16)
+                            .frame(maxWidth: .infinity, minHeight: rowHeight, alignment: .leading)
+                    }
                 }
             }
-            .frame(maxHeight: CGFloat(matches.count + (canCreate || note != nil ? 1 : 0)) * rowHeight)
+            .frame(maxHeight: CGFloat(matches.count + (canCreate || note != nil ? 1 : 0) + (atLimit ? 1 : 0)) * rowHeight)
         }
         .background(Look.field, in: RoundedRectangle(cornerRadius: Look.radius))
         .clipShape(RoundedRectangle(cornerRadius: Look.radius))
+        .overlay(RoundedRectangle(cornerRadius: Look.radius).stroke(Color(.separator)))
+        .shadow(color: .black.opacity(0.12), radius: 12, y: 6)
     }
 
     private func row(_ title: String, color: Color, action: @escaping () -> Void) -> some View {
@@ -309,15 +458,19 @@ struct CheckInView: View {
     private var bottomBar: some View {
         VStack(spacing: 0) {
             Button {
+                let picked = office
                 if let user = selected {
                     setOpen(false)
-                    Task { await model.checkout(user) }
+                    Task { await model.checkout(user, office: picked) }
+                } else if let name = newName {
+                    setOpen(false)
+                    Task { await model.addAndCheckout(name: name, office: picked) }
                 }
             } label: {
-                Text(model.busy && !open ? "Please wait…" : "Check out").frame(maxWidth: .infinity)
+                Text(model.busy && !open ? "Please wait…" : "Check in").frame(maxWidth: .infinity)
             }
             .buttonStyle(FilledButton())
-            .disabled(model.busy || selected == nil)
+            .disabled(model.busy || !nameChosen || !officePicked)
             Button("Just looking · 5 min") { model.snooze() }
                 .foregroundStyle(Look.muted)
                 .font(.subheadline.bold())
@@ -327,23 +480,43 @@ struct CheckInView: View {
     }
 
     private func setOpen(_ on: Bool) {
-        if on { model.error = nil }
+        if on { model.error = nil; touched = true }
         typing = false
         search = ""
         open = on
     }
 
+    /// Nobody has it: suggest whoever returned it last, with their office. Often they're just picking it up again.
+    private func suggest() {
+        guard !touched, !model.busy, let state = model.state, state.holder == nil else { return }
+        let last = users.first { $0.id == state.lastHolderId }
+        selectedId = last?.id
+        office = offices.first { $0.id == last?.office }?.id
+    }
+
     private func select(_ user: DTUser) {
+        preselectOffice(user.office)
         selectedId = user.id
+        newName = nil
         setOpen(false)
+    }
+
+    /// Their last office, unless they tapped an office before choosing a name.
+    private func preselectOffice(_ remembered: String?) {
+        if nameChosen || office == nil {
+            office = offices.contains { $0.id == remembered } ? remembered : nil
+        }
     }
 
     private func create() {
         let name = query
         guard canCreate, !model.busy else { return }
+        preselectOffice(nil)
         selectedId = nil
+        newName = name
         setOpen(false)
-        Task { await model.addAndCheckout(name: name) }
+        // With offices to choose from, a new person picks theirs before checking out.
+        if offices.isEmpty { Task { await model.addAndCheckout(name: name, office: nil) } }
     }
 
     /// Done on the keyboard: pick the only match, or create the name when nobody matches.

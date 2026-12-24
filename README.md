@@ -21,7 +21,7 @@ Find any test phone from **Mattermost** (or Slack): who has it, or which office 
   - iOS shows it whenever the app opens, through the widget tap, a Shortcuts automation, or a push reminder.
   - From a laptop: `/device take pixel 7`.
 - **Rules**, checked every 10 minutes:
-  - **Auto-return.** An Android phone that has been charging on office Wi-Fi without an unlock for 3 hours is marked free, and the previous holder gets a DM.
+  - **Auto-return.** An Android phone nobody has used (unlocked) for 2 hours returns itself, and the previous holder gets a DM. The phone keeps the time, so it also works offline and while asleep. The server does the same for a phone charging on office Wi-Fi. Change it with `AUTO_RETURN_HOURS` (0 = off). iOS doesn't tell apps when the phone is used, so an iPhone or iPad counts opening DeviceTrack and its Shortcuts actions as use. 10 minutes before the time is up it asks "Still using this iPhone?", and without an answer the server returns it.
   - **Long-hold reminder.** After 48 hours, the holder gets a "Still using it?" DM with buttons, once a day.
   - **Missing.** If a device hasn't reported for 3 days, the log channel gets a message.
   - **Moved.** When a phone shows up on the other office's network, the log channel gets a message.
@@ -127,12 +127,13 @@ On each phone (about 2 minutes):
    - allow **Display over other apps** (this is what shows the check-in screen after unlock)
    - allow notifications
    - turn off battery optimization
+   - allow **Lock the phone when returned** (device admin; it can only lock the screen). Without it, the check-in screen comes up 15 seconds after a return instead
 3. On Xiaomi/Redmi/POCO, Oppo/Realme, Vivo, OnePlus, Huawei/Honor and Samsung: in **App info**, allow **Autostart** / background activity and set battery to **Unrestricted**. These phones kill background apps otherwise.
 4. Lock and unlock the phone. You should see "Who's using this phone?".
 
 Keep building from the same computer, or set up a shared release key. Android ties the phone's ID to the signing key, and a reinstall with the same key keeps the device's history.
 
-### 4. iPhones (needs a Mac with Xcode 15+)
+### 4. iPhones and iPads (needs a Mac with Xcode 15+)
 
 1. `brew install xcodegen`, then `cd ios`, then `xcodegen`.
 2. In `project.yml`, set `DEVELOPMENT_TEAM`, `BUNDLE_ID` and `APP_GROUP_ID` (marked `CHANGE ME`), then run `xcodegen` again and open `DeviceTrack.xcodeproj`.
@@ -141,21 +142,24 @@ Keep building from the same computer, or set up a shared release key. Android ti
    - **Ad hoc**. The test devices are usually registered in your developer account already.
 4. **Push (optional but recommended):** on developer.apple.com, create a key with Apple Push Notifications. Put it in `APNS_KEY_P8`, `APNS_KEY_ID`, `APNS_TEAM_ID` and `APNS_BUNDLE_ID` on the server.
 
-The project includes an app icon and is iPhone-only. A free Apple account can't sign it, because it uses push notifications.
+The project includes an app icon and runs on iPhone and iPad (iOS / iPadOS 17 or later). A free Apple account can't sign it, because it uses push notifications.
 
 Use an `https` server address. Plain `http` to a local IP address may be blocked by iOS.
 
-On each iPhone (about 3 minutes). The app's status screen lists these steps too:
+On each iPhone or iPad (about 3 minutes). The app's status screen lists these steps too:
 
 1. Open DeviceTrack, enroll, and allow notifications.
 2. **Lock Screen widget:** long-press the Lock Screen → Customize → add **DeviceTrack**. It shows the holder before unlocking, and tapping it opens check-in.
 3. **Shortcuts → Automation → + → Wi-Fi**: pick the Office A network and the Office B network. Choose **Run Immediately**, then the action **Update DeviceTrack location**.
-4. Optional: **Shortcuts → Automation → + → App**: pick the apps you test. Choose **Is Opened → Run Immediately → New Blank Automation**. Add **Does this iPhone need check-in?**, then **If** (result is true) with **Check in to DeviceTrack** inside it. It only asks when nobody has the phone.
+4. Optional: **Shortcuts → Automation → + → App**: pick the apps you test. Choose **Is Opened → Run Immediately → New Blank Automation**. On iOS 26 or later, add the single action **Require check-in**. On older versions, add **Does this device need check-in?**, then **If** (result is true) with **Check in to DeviceTrack** inside it. Leave out DeviceTrack and Shortcuts themselves. It only asks when nobody has the phone.
 5. Optional: **Shortcuts → Automation → + → Charger → Is Connected**, then the action **Return device in DeviceTrack**. Set its **Office** if the charger never moves; leave it empty to be asked each time.
+6. Optional, **lock after returning:** iOS only allows this through Shortcuts. Make a shortcut named exactly **DeviceTrack Return** with **Set Wi-Fi** (Off) and **Lock Screen**, and one named **DeviceTrack Check In** with **Set Wi-Fi** (On). Then turn on **Lock after returning** in the app.
 
 ## Limits worth knowing
 
 - **iOS can't show anything on unlock.** Apple doesn't allow it. The widget, automations and pushes cover most cases, and `/device take` covers the rest.
 - **Android background limits.** Some Android skins still stop background services despite the settings above. If a phone goes quiet, the "hasn't reported in 3 days" message flags it.
-- **Office detection depends on the IPs in `OFFICES`.** A phone on a VPN or mobile data shows as "away from office".
+- **Office detection depends on the IPs in `OFFICES`.** Without a match (VPN, mobile data, no IPs set), the phone shows the office picked at check-in or return, which the server remembers per developer. Auto-return only trusts office Wi-Fi, never a picked office.
+- **Offline phones:** check-outs, new names and returns are saved on the phone and sent in order, with their real time, once it can reach the server. Android sends them by itself; an iPhone sends them when the app is opened, on a background refresh, or from the office Wi-Fi automation. The dashboard shows the old holder until then.
+- **Wi-Fi on a returned Android phone:** returning on the phone turns its Wi-Fi off (once the server has the return) and locks it; the next check-in turns Wi-Fi back on. Until then it can't report, so a phone left unused shows as "not seen" on the dashboard after `MISSING_DAYS`. This needs `targetSdk 28`, so the app has to be installed directly, not from the Play Store.
 - **Wiping a phone removes the app.** Reinstall and enroll again. Using the same name is fine; on Android the old record is reused automatically.

@@ -10,7 +10,10 @@ android {
     defaultConfig {
         applicationId = "com.devicetrack"
         minSdk = 26
-        targetSdk = 35
+        // Kept at 28 on purpose: from 29 on, Android ignores apps that turn Wi-Fi on or off (see WifiSwitch).
+        // Fine for an app that's installed directly; the Play Store would refuse it.
+        //noinspection ExpiredTargetSdkVersion,OldTargetApi
+        targetSdk = 28
         versionCode = 1
         versionName = "1.0"
     }

@@ -59,7 +59,8 @@ alter table devices add column if not exists asset_tag   text;                  
 alter table devices add column if not exists notes       text;
 alter table devices add column if not exists maintenance boolean not null default false; -- can't be checked out
 alter table devices add column if not exists tracked     boolean not null default true;  -- false = added by hand, no app installed
-alter table devices add column if not exists return_office text;                          -- office picked when it was returned; used until office Wi-Fi is seen or it's checked out
+alter table devices add column if not exists return_office text;                          -- office picked on the phone at check-out or return; used until office Wi-Fi is seen
+alter table users   add column if not exists office      text;                            -- office picked at their last check-in; preselected next time
 
 -- Everything that happened, for the dashboard's activity log.
 create table if not exists events (

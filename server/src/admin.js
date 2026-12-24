@@ -5,6 +5,7 @@ import express from 'express';
 import { officeName } from './offices.js';
 import { isStale } from './format.js';
 import { UserError } from './service.js';
+import { MAX, limited, personName } from './limits.js';
 
 const PLATFORMS = new Set(['android', 'ios']);
 const str = (v, max = 120) => (typeof v === 'string' ? v.trim().slice(0, max) : undefined);
@@ -84,15 +85,16 @@ export function createAdminRouter({ store, service, config }) {
   // ---------- devices ----------
   router.post('/devices', async (req, res) => {
     const b = req.body || {};
-    const name = str(b.name);
+    const name = limited(b.name, 'Name', MAX.deviceName);
     const platform = str(b.platform)?.toLowerCase();
     if (!name) throw new UserError('Name is required.');
     if (!PLATFORMS.has(platform)) throw new UserError('Platform must be Android or iOS.');
     const office = str(b.office, 40) || null;
     if (office && !officeIds().has(office)) throw new UserError('Unknown office.');
     const device = await store.addManualDevice({
-      name, platform, model: str(b.model), manufacturer: str(b.manufacturer), osVersion: str(b.osVersion, 40),
-      office, assetTag: str(b.assetTag, 40), notes: str(b.notes, 500),
+      name, platform, model: limited(b.model, 'Model', MAX.model), manufacturer: str(b.manufacturer),
+      osVersion: limited(b.osVersion, 'OS version', MAX.osVersion),
+      office, assetTag: limited(b.assetTag, 'Asset tag', MAX.assetTag), notes: limited(b.notes, 'Notes', MAX.notes),
     });
     await store.logEvent({ action: 'added', device, actor: req.actor, detail: 'added by hand (no app)' });
     service.changed();
@@ -103,8 +105,11 @@ export function createAdminRouter({ store, service, config }) {
     const before = await deviceOr404(req.params.id);
     const b = req.body || {};
     const patch = {
-      name: str(b.name), assetTag: str(b.assetTag, 40), notes: str(b.notes, 500),
-      model: str(b.model), osVersion: str(b.osVersion, 40),
+      name: limited(b.name, 'Name', MAX.deviceName, before.name),
+      assetTag: limited(b.assetTag, 'Asset tag', MAX.assetTag, before.asset_tag),
+      notes: limited(b.notes, 'Notes', MAX.notes, before.notes),
+      model: limited(b.model, 'Model', MAX.model, before.model),
+      osVersion: limited(b.osVersion, 'OS version', MAX.osVersion, before.os_version),
       maintenance: typeof b.maintenance === 'boolean' ? b.maintenance : undefined,
     };
     if (b.name !== undefined && !patch.name) throw new UserError('Name cannot be empty.');
@@ -132,7 +137,7 @@ export function createAdminRouter({ store, service, config }) {
 
   router.post('/devices/:id/checkout', async (req, res) => {
     const d = await deviceOr404(req.params.id);
-    const userId = str(req.body?.userId, 80);
+    const userId = str(req.body?.userId, MAX.id);
     if (!userId) throw new UserError('Pick a developer.');
     await service.checkout(d.id, userId, 'dashboard', { actor: req.actor });
     res.json({ device: publicDevice(await store.getDevice(d.id), opts()) });
@@ -155,7 +160,7 @@ export function createAdminRouter({ store, service, config }) {
 
   // ---------- developers ----------
   router.post('/developers', async (req, res) => {
-    const name = str(req.body?.name, 60);
+    const name = personName(req.body?.name);
     if (!name) throw new UserError('Name is required.');
     const user = await store.addManualUser(name);
     await store.logEvent({ action: 'developer', userName: user.name, actor: req.actor, detail: 'added' });
@@ -165,7 +170,7 @@ export function createAdminRouter({ store, service, config }) {
   router.patch('/developers/:id', async (req, res) => {
     const before = await store.getUser(req.params.id);
     if (!before) throw new UserError('Developer not found.');
-    const name = str(req.body?.name, 60);
+    const name = personName(req.body?.name, 'Name', before.name);
     const active = typeof req.body?.active === 'boolean' ? req.body.active : undefined;
     if (req.body?.name !== undefined && !name) throw new UserError('Name cannot be empty.');
     if (active === false && before.active) {

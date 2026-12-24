@@ -76,10 +76,8 @@ export function createStore(db) {
       await db.query(
         `update devices
             set last_seen = $2, last_ip = $3,
-                -- Office Wi-Fi wins. Without it, a free phone stays in the office it was returned to.
-                office = coalesce($4, case when not exists (
-                           select 1 from sessions s where s.device_id = devices.id and s.ended_at is null)
-                         then return_office end),
+                -- Office Wi-Fi wins. Without it, the phone stays in the office picked at check-out or return.
+                office = coalesce($4, return_office),
                 return_office = case when $4 is null then return_office end,
                 last_office = coalesce($4, last_office),
                 battery = coalesce($5, battery), charging = coalesce($6, charging),
@@ -141,9 +139,18 @@ export function createStore(db) {
       );
     },
 
-    /** "I left it in office X" when returning from the phone. */
-    setReturnOffice: (deviceId, office) =>
+    /** The office picked on the phone: "I'm in X" at check-out, "I left it in X" at return. */
+    setPickedOffice: (deviceId, office) =>
       db.query('update devices set return_office = $2, office = $2, last_office = $2 where id = $1', [deviceId, office]),
+
+    /** Who had it before it was returned (null if they were turned off since). */
+    lastHolderId: async (deviceId) =>
+      (await one(`select case when u.active then u.chat_id end as id from sessions s join users u on u.chat_id = s.user_id
+                   where s.device_id = $1 and s.ended_at is not null order by s.ended_at desc, s.id desc limit 1`, [deviceId]))?.id ?? null,
+
+    /** When it was last checked out or returned. */
+    lastSessionChange: async (deviceId) =>
+      (await one('select max(greatest(started_at, coalesce(ended_at, started_at))) as at from sessions where device_id = $1', [deviceId]))?.at ?? null,
 
     async startSession(deviceId, userId, office, now = new Date()) {
       await db.query('update devices set return_office = null where id = $1', [deviceId]);
@@ -152,6 +159,9 @@ export function createStore(db) {
         [deviceId, userId, office ?? null, now],
       );
     },
+
+    /** Remembered from their last check-in, and preselected at the next one. */
+    setUserOffice: (userId, office) => db.query('update users set office = $2 where chat_id = $1', [userId, office]),
 
     markReminded: (sessionId, now = new Date()) =>
       db.query('update sessions set last_reminded_at = $2 where id = $1', [sessionId, now]),
@@ -185,7 +195,7 @@ export function createStore(db) {
            order by active desc, updated_at desc limit 1`, [name]),
     /** Developers added by hand (dashboard or DEVELOPERS). Existing ones are left as they are. */
     async addManualUser(name, now = new Date()) {
-      const base = `dev-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x'}`;
+      const base = `dev-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x'}`.slice(0, 60);
       for (let i = 1; ; i++) {
         const id = i === 1 ? base : `${base}-${i}`;
         const row = await one(
@@ -224,7 +234,7 @@ export function createStore(db) {
 
     getUser: (id) => one('select chat_id as id, name, handle, active from users where chat_id = $1', [id]),
     listActiveUsers: () =>
-      db.query('select chat_id as id, name from users where active order by lower(name)'),
+      db.query('select chat_id as id, name, office from users where active order by lower(name)'),
 
     // ---------- key/value ----------
     getKv: async (key) => (await one('select value from kv where key = $1', [key]))?.value ?? null,
@@ -234,12 +244,17 @@ export function createStore(db) {
     // ---------- queries for the background rules ----------
     autoReturnCandidates: (now, hours) =>
       db.query(
-        `select d.id from devices d
+        `select d.id, d.platform from devices d
            join sessions s on s.device_id = d.id and s.ended_at is null
-          where d.platform = 'android'
+          where (
+            -- iPhones and iPads can't watch this themselves. They report use, and ask their holder first.
+            -- Without any report (older app, tracked by hand) there's nothing to go by.
+            (d.platform = 'ios' and d.last_unlock_at is not null)
+            or (d.platform = 'android'
             and d.charging is true
             and d.office is not null
-            and d.last_seen > $1::timestamptz - interval '30 minutes'
+            and d.return_office is null -- seen on office Wi-Fi, not just picked: it could be charging at home
+            and d.last_seen > $1::timestamptz - interval '30 minutes'))
             and greatest(coalesce(d.last_unlock_at, s.started_at), s.started_at)
                 < $1::timestamptz - ($2::float8 * interval '1 hour')`,
         [now, hours],

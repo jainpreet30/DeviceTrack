@@ -33,6 +33,7 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         NSLocalNetworkUsageDescription: DeviceTrack connects to its server on the office network.
         UILaunchScreen: {}
+        UIUserInterfaceStyle: Light                 # one light theme on every screen
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UISupportedInterfaceOrientations~ipad:
           - UIInterfaceOrientationPortrait

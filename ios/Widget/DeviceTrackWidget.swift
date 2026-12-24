@@ -21,7 +21,8 @@ struct DTProvider: TimelineProvider {
         Task {
             let enrolled = DTStore.shared.enrolled
             var state = DTStore.shared.state
-            if enrolled, let fresh = try? await Api.state() { state = fresh }
+            // While something is waiting to be sent, the phone knows better than the server. The app sends it.
+            if enrolled, DTStore.shared.queue.isEmpty, let fresh = try? await Api.state() { state = fresh }
             let entry = DTEntry(date: .now, state: state, enrolled: enrolled)
             completion(Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(15 * 60))))
         }
@@ -67,7 +68,7 @@ struct DTWidgetView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         default:
             VStack(alignment: .leading, spacing: 6) {
-                Image(systemName: "iphone").font(.title2).foregroundStyle(held ? .red : .green)
+                Image(systemName: DT.kind == "iPad" ? "ipad" : "iphone").font(.title2).foregroundStyle(held ? .red : .green)
                 Text(held ? "Checked out" : "Free").font(.caption).foregroundStyle(.secondary)
                 Text(title).font(.headline).lineLimit(2)
                 Spacer(minLength: 0)
@@ -84,7 +85,7 @@ struct DeviceTrackWidget: Widget {
         StaticConfiguration(kind: "DeviceTrackWidget", provider: DTProvider()) { entry in
             DTWidgetView(entry: entry)
         }
-        .configurationDisplayName("Who has this phone")
+        .configurationDisplayName("Who has this device")
         .description("Shows who has this test device. Tap to check in.")
         .supportedFamilies([.accessoryRectangular, .accessoryInline, .accessoryCircular, .systemSmall])
     }
