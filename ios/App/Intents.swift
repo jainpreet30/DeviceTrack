@@ -13,6 +13,7 @@ struct UpdateLocationIntent: AppIntent {
         let s = try await Api.heartbeat(trigger: "automation", inUse: true)
         StillUsing.restart(s)
         WidgetCenter.shared.reloadAllTimelines()
+        Task { await Finder.shared.check() } // a location request may be waiting; don't hold up the automation
         return .result(dialog: IntentDialog(stringLiteral: s.summary))
     }
 }

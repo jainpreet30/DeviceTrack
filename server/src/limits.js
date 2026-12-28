@@ -2,7 +2,7 @@
 import { UserError } from './service.js';
 
 export const MAX = {
-  developerName: 40, deviceName: 60, model: 60, osVersion: 20, assetTag: 30, notes: 300,
+  developerName: 40, deviceName: 60, model: 60, osVersion: 20, assetTag: 30, notes: 300, wifiPoint: 60,
   id: 200, // ids are looked up, never typed: cutting one short would make it match nobody
 };
 

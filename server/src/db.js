@@ -62,11 +62,40 @@ alter table devices add column if not exists tracked     boolean not null defaul
 alter table devices add column if not exists return_office text;                          -- office picked on the phone at check-out or return; used until office Wi-Fi is seen
 alter table users   add column if not exists office      text;                            -- office picked at their last check-in; preselected next time
 
+-- Ring phone, and Wi-Fi after a return (Android). See ring.js.
+alter table devices add column if not exists ring_id     text;
+alter table devices add column if not exists ring_status text;                            -- waiting | ringing | found | timeout | stopped
+alter table devices add column if not exists ring_at     timestamptz;
+alter table devices add column if not exists ring_ready  boolean not null default false; -- its app version can ring
+alter table devices add column if not exists wifi_off    boolean not null default false; -- the phone turns Wi-Fi off after a return
+
+-- Get location (Android): the last request, and the last place the phone sent. See locate.js.
+alter table devices add column if not exists loc_ready    boolean not null default false; -- its app version can do it
+alter table devices add column if not exists loc_id       text;
+alter table devices add column if not exists loc_status   text;        -- waiting | done
+alter table devices add column if not exists loc_problem  text;        -- while waiting, what stopped the last try: off | denied | failed
+alter table devices add column if not exists loc_tried_at timestamptz;
+update devices set loc_status = null where loc_status in ('off', 'denied', 'failed'); -- from before requests stayed open
+alter table devices add column if not exists loc_asked_at timestamptz;
+alter table devices add column if not exists loc_by       text;
+alter table devices add column if not exists loc_lat      double precision;
+alter table devices add column if not exists loc_lng      double precision;
+alter table devices add column if not exists loc_accuracy double precision; -- metres
+alter table devices add column if not exists loc_at       timestamptz;
+alter table devices add column if not exists loc_bssid    text;        -- the Wi-Fi access point it was on
+alter table devices add column if not exists loc_ssid     text;
+alter table devices add column if not exists loc_wifi_at  timestamptz;
+-- Names given to access points, e.g. "Office 305, meeting room".
+create table if not exists wifi_points (
+  bssid text primary key,
+  name  text not null
+);
+
 -- Everything that happened, for the dashboard's activity log.
 create table if not exists events (
   id          serial primary key,
   at          timestamptz not null default now(),
-  action      text not null,      -- checkout | return | auto_return | moved | enrolled | added | edited | removed | developer
+  action      text not null,      -- checkout | return | auto_return | moved | enrolled | added | edited | removed | developer | ring | location
   device_id   integer,            -- no foreign key: the log outlives removed devices
   device_name text,
   user_name   text,               -- developer the event is about

@@ -5,6 +5,7 @@ import express from 'express';
 import { officeForIp } from './offices.js';
 import { UserError } from './service.js';
 import { MAX, limited, personName } from './limits.js';
+import { PHONE_STATES } from './ring.js';
 
 const PLATFORMS = new Set(['android', 'ios']);
 const str = (v, max = 120) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -116,6 +117,58 @@ export function createApiRouter({ store, service, config }) {
       expect: idle ? { id: str(req.body.userId, MAX.id), name: str(req.body.name, 200) } : null,
       office: pickedOffice(req), agoMs: agoMs(req) });
     res.json(await service.state(req.device.id));
+  });
+
+  /**
+   * Android keeps this open to hear at once when it should ring or say where it is (see ring.js). It sends what it
+   * last heard. iPhones and iPads ask it without waiting, when a push woke them or the app is open: ?ring=<id or nothing>&wifiOff=0|1&locate=<id or nothing>&wait=<seconds>
+   */
+  router.get('/commands', async (req, res) => {
+    const id = req.device.id;
+    if (!req.device.ring_ready) await store.setRingReady(id);
+    const locates = req.query.locate !== undefined; // app versions before "Get location" don't send it
+    if (locates && !req.device.loc_ready) await store.setLocateReady(id);
+    await service.report(req.device, req.ip);
+    const same = (c) => (c.ring ?? '') === str(req.query.ring, 60) && c.wifiOffAfterReturn === (req.query.wifiOff === '1')
+      && (!locates || (c.locate ?? '') === str(req.query.locate, 60));
+    const wait = Math.min(Math.max(Number(req.query.wait) || 0, 0), 300) * 1000;
+    // Listen first, then look: a click in between isn't missed.
+    const changed = wait ? service.ring.wait(id, wait, res) : null;
+    let now = service.commands(await store.getDevice(id));
+    if (changed && same(now)) {
+      await changed;
+      if (res.destroyed) return;
+      const d = await store.getDevice(id);
+      if (!d) return res.status(401).json({ error: 'This device was removed. Enroll again.' });
+      now = service.commands(d);
+    } else service.ring.poke(id);
+    res.json(now);
+  });
+
+  /** "It's ringing", "someone found me", "nobody came". */
+  router.post('/ring', async (req, res) => {
+    const state = str(req.body?.state, 20);
+    if (!PHONE_STATES.has(state)) return res.status(400).json({ error: 'state must be ringing, found or timeout.' });
+    const news = await service.ring.report(req.device.id, str(req.body?.id, 60), state);
+    // An iPhone that was offline heard the first alert only now: repeat it from here.
+    if (news && state === 'ringing') service.ios.ring(req.device.id).catch((e) => console.error('[push]', e?.message || e));
+    if (news && state !== 'ringing') {
+      await store.logEvent({ action: 'ring', device: req.device, actor: 'phone', detail: state === 'found' ? 'found' : 'rang, but nobody stopped it' });
+    }
+    res.json({ ok: true });
+  });
+
+  /** Where the phone is, after the dashboard asked. */
+  router.post('/location', async (req, res) => {
+    const ok = await service.locate.answer(req.device, req.body ?? {});
+    if (ok === null) return res.status(400).json({ error: 'Not a usable location.' });
+    const found = req.body?.status === 'done';
+    if (ok && found) service.ring.poke(req.device.id);
+    // It may try many times: one line is enough.
+    if (ok && req.body.switchedOn === true && (found || !req.device.loc_problem)) {
+      await store.logEvent({ action: 'location', device: req.device, actor: 'phone', detail: 'location was off: switched on to answer, then off again' });
+    }
+    res.json({ ok: true });
   });
 
   router.post('/push-token', async (req, res) => {

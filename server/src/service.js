@@ -1,5 +1,8 @@
 // Business rules shared by the phone API, the chat bot and the background rules.
 import { officeForIp, officeName } from './offices.js';
+import { createRing } from './ring.js';
+import { createLocate } from './locate.js';
+import { createIosPush } from './ios-push.js';
 import { deviceLabel, locationText, slackDialect } from './format.js';
 
 export class UserError extends Error {}
@@ -13,7 +16,7 @@ export class UserError extends Error {}
  */
 export const nullNotifier = { log: async () => {}, dm: async () => {}, push: async () => false, changed: async () => {} };
 
-export function createService({ store, notifier = nullNotifier, offices = [], rules = {}, fmt = slackDialect, clock = () => new Date() }) {
+export function createService({ store, notifier = nullNotifier, offices = [], rules = {}, fmt = slackDialect, clock = () => new Date(), pushReady = false, ringEveryMs }) {
   const r = { autoReturnHours: 2, remindAfterHours: 48, missingDays: 3, pushCooldownMinutes: 60, ...rules };
   const n = { ...nullNotifier, ...notifier };
   const b = fmt.b;
@@ -39,8 +42,17 @@ export function createService({ store, notifier = nullNotifier, offices = [], ru
   }
   const LATE_NOTE = 'saved offline, sent later';
 
+  const ring = createRing({ store, clock });
+  const locate = createLocate({ store, clock });
+  const ios = createIosPush({ store, ring, locate, push: n.push, ready: pushReady, record, clock, everyMs: ringEveryMs });
+
   const service = {
     fmt,
+    ring,
+    locate,
+    ios,
+    /** What the dashboard wants a phone to do now. Part of every answer to it. */
+    commands: (d) => ({ ...ring.commands(d), ...locate.commands(d) }),
 
     /** Public view of a device for the phone apps. */
     async state(deviceId) {
@@ -53,6 +65,7 @@ export function createService({ store, notifier = nullNotifier, offices = [], ru
         users: await store.listActiveUsers(),
         offices: offices.map((o) => ({ id: o.id, name: o.name })), // picked from at check-in and return
         autoReturnHours: r.autoReturnHours, // the phone returns itself after this long without use
+        ...service.commands(d),
         serverTime: clock(),
       };
     },

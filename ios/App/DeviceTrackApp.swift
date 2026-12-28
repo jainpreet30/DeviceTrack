@@ -22,9 +22,15 @@ struct DeviceTrackApp: App {
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
-            case .active: Task { await model.becameActive() }
+            case .active:
+                // Back from the background: someone has it in their hand. Not after Control Center or a banner.
+                let opened = model.wasAway
+                model.wasAway = false
+                Task { await Finder.shared.check(opened: opened) }
+                Task { await model.becameActive() }
             case .background:
                 model.quietAfterReturn = false
+                model.wasAway = true
                 AppModel.scheduleBackgroundRefresh()
             default: break
             }
@@ -49,6 +55,8 @@ final class AppModel: ObservableObject {
     @Published var waitingToSend = !DTStore.shared.queue.isEmpty
     /// Something saved offline was turned down later. Shown until they close it.
     @Published var notice: String?
+    /// The app was in the background, or not running.
+    var wasAway = true
     private let network = NWPathMonitor()
     /// Set by a return, so the check-in screen doesn't pop straight back up. Cleared when the app is left.
     var quietAfterReturn = false
@@ -62,6 +70,16 @@ final class AppModel: ObservableObject {
             }
         }
         network.start(queue: .main)
+    }
+
+    /// While the app is open, look now and then what the dashboard wants. Also works without push.
+    func watch() async {
+        while !Task.isCancelled {
+            // Often while ringing, to hear "Stop".
+            try? await Task.sleep(nanoseconds: Finder.shared.ringing == nil ? 15_000_000_000 : 3_000_000_000)
+            guard enrolled, UIApplication.shared.applicationState == .active else { continue }
+            Task { await Finder.shared.check() } // finding the place takes a while: don't wait for it
+        }
     }
 
     /// Every time the app comes to the front: refresh, and if nobody is checked in, ask who it is.
@@ -182,6 +200,7 @@ final class AppModel: ObservableObject {
         scheduleBackgroundRefresh()
         guard DTStore.shared.enrolled else { return }
         if let s = try? await Api.heartbeat(), s.holder == nil { StillUsing.cancel() }
+        await Finder.shared.check()
         WidgetCenter.shared.reloadAllTimelines()
     }
 }
@@ -205,6 +224,16 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         Task { try? await Api.registerPush(token: hex, env: env) }
     }
 
+    /// A push that wakes the app, with or without an alert. iOS gives it about 30 seconds.
+    func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+                     fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+        Task { @MainActor in
+            if userInfo["hush"] != nil { Finder.shared.clearAlert() }
+            Task { await Finder.shared.check() } // finding the place takes a while: don't wait for it
+            completionHandler(.newData)
+        }
+    }
+
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
         print("Push registration failed: \(error.localizedDescription)")
     }
@@ -212,6 +241,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     // Tapping "Who's using this iPhone?" opens the check-in sheet. "Still using it?" keeps the phone checked out.
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
+        // Tapped, or "Found it": either way someone has it. Swiping it away isn't reported to us.
+        if response.notification.request.content.categoryIdentifier == Finder.category {
+            let id = response.notification.request.content.userInfo["ring"] as? String
+            Task { @MainActor in
+                if let id { await Finder.shared.found(id) }
+                completionHandler()
+            }
+            return
+        }
         let stillUsing = response.notification.request.identifier == StillUsing.id
         Task { @MainActor in
             if stillUsing { await AppModel.shared.refresh() }
@@ -223,7 +261,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        completionHandler([.banner, .sound])
+        // While the app is open it rings by itself, louder.
+        completionHandler(notification.request.content.categoryIdentifier == Finder.category ? [] : [.banner, .sound])
     }
 }
 

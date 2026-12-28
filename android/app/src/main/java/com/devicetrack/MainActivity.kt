@@ -34,6 +34,8 @@ class MainActivity : Activity() {
     companion object {
         const val EXTRA_CHECK_IN = "checkIn"
         const val EXTRA_RETURN = "return"
+        /** How long a change may take to reach the server before we call it offline. */
+        private const val SENDING_MS = 3000L
     }
 
     private lateinit var prefs: Prefs
@@ -104,6 +106,8 @@ class MainActivity : Activity() {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
+    private val renderLater = Runnable { render() }
+
     private fun render() {
         content.removeAllViews()
         if (prefs.enrolled) renderStatus() else renderEnroll()
@@ -161,7 +165,11 @@ class MainActivity : Activity() {
             setPadding(dp(10), dp(3), dp(10), dp(3))
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         c.addView(holderRow(s), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) })
-        if (prefs.queue.isNotEmpty()) text("Offline · saved, will send when back online", size = 13f, color = Ui.AMBER, into = c, top = 6)
+        val waiting = prefs.queue
+        content.removeCallbacks(renderLater)
+        // Normally it's sent within a moment: only mention it when it isn't.
+        if (waiting.any { System.currentTimeMillis() - it.at < SENDING_MS }) content.postDelayed(renderLater, SENDING_MS)
+        else if (waiting.isNotEmpty()) text("Offline · saved, will send when back online", size = 13f, color = Ui.AMBER, into = c, top = 6)
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         c.addView(actions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) })
         button(if (held) "Switch user" else "Check out", into = actions, weight = 1f) { pickDeveloper() }
@@ -189,6 +197,18 @@ class MainActivity : Activity() {
         if (!allOk) check(setup, "Lock the phone when returned", lockOk) { startActivity(ScreenLock.requestIntent(this)) }
         if (!allOk) check(setup, "Run in background", batteryOk) {
             startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+        }
+        if (!Locator.allowed(this)) check(setup, "Location all the time, to find a lost phone", false) {
+            val fine = android.Manifest.permission.ACCESS_FINE_LOCATION
+            val asked = getPreferences(MODE_PRIVATE)
+            // Android stops showing its question after a "no", and "only while using the app" is changed in settings.
+            if (checkSelfPermission(fine) == android.content.pm.PackageManager.PERMISSION_GRANTED ||
+                (asked.getBoolean("location", false) && !shouldShowRequestPermissionRationale(fine))) {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            } else {
+                asked.edit().putBoolean("location", true).apply()
+                requestPermissions(arrayOf(fine, android.Manifest.permission.ACCESS_COARSE_LOCATION), 1)
+            }
         }
         val oem = Build.MANUFACTURER.lowercase()
         if (listOf("xiaomi", "redmi", "poco", "oppo", "realme", "vivo", "oneplus", "huawei", "honor", "samsung").any { oem.contains(it) }) {
@@ -263,7 +283,7 @@ class MainActivity : Activity() {
                     checkIn.dismiss()
                     render()
                     WifiSwitch.checkedIn(this)
-                    Toast.makeText(this, "Checked out to ${it.holderName ?: "you"}${savedNote()}", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Checked out to ${it.holderName ?: "you"}", Toast.LENGTH_SHORT).show()
                     TrackerService.start(this, TrackerService.ACTION_REFRESH)
                 }.onFailure {
                     if (!prefs.enrolled) {
@@ -276,8 +296,6 @@ class MainActivity : Activity() {
             }
         }
     }
-
-    private fun savedNote() = if (prefs.queue.isEmpty()) "" else " · saved, will send when online"
 
     /** The service sent (or saved) something while this screen is open. */
     private val onQueueChange = SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key == Prefs.KEY_QUEUE) render() }
@@ -308,7 +326,7 @@ class MainActivity : Activity() {
                     returning?.dismiss()
                     render()
                     if (s.holderId == null) {
-                        Toast.makeText(this, "Returned${s.officeName?.let { " · $it" } ?: ""}${savedNote()}", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, "Returned${s.officeName?.let { " · $it" } ?: ""}", Toast.LENGTH_SHORT).show()
                         ScreenLock.closeAndLock(this)
                     }
                     onDone()

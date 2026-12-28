@@ -11,6 +11,9 @@ enum StillUsing {
         let yes = UNNotificationAction(identifier: "yes", title: "Still using it", options: [])
         UNUserNotificationCenter.current().setNotificationCategories([
             UNNotificationCategory(identifier: id, actions: [yes], intentIdentifiers: [], options: []),
+            UNNotificationCategory(identifier: Finder.category, actions: [
+                UNNotificationAction(identifier: Finder.foundAction, title: "Found it", options: []),
+            ], intentIdentifiers: [], options: []),
         ])
     }
 
@@ -45,14 +48,14 @@ enum LockShortcut {
 
     static func afterReturn() {
         guard DTStore.shared.lockAfterReturn else { return }
-        DTStore.shared.wifiTurnedOff = true
+        DTStore.shared.wifiTurnedOff = DTStore.shared.returnTurnsWifiOff
         Task {
             try? await Task.sleep(nanoseconds: 1_000_000_000) // let the return screen close first
             run(returned, comeBack: false)
         }
     }
 
-    /// Wi-Fi back on, then back to DeviceTrack, which sends anything that was waiting.
+    /// If the return turned Wi-Fi off: on again, then back to DeviceTrack, which sends anything that was waiting.
     static func afterCheckIn() {
         guard DTStore.shared.lockAfterReturn, DTStore.shared.wifiTurnedOff else { return }
         DTStore.shared.wifiTurnedOff = false

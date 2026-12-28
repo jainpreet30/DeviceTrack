@@ -143,6 +143,13 @@
   dl.facts dt { color: var(--muted); }
   dl.facts dd { margin: 0; }
   .holder-box { border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; display: grid; gap: 10px; }
+  .check { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; font-size: 13px; }
+  .check small { display: block; color: var(--muted); font-size: 12px; }
+  .check input { appearance: none; flex: none; width: 34px; height: 20px; margin: 0; border-radius: 99px; background: #94a3b8; position: relative; cursor: pointer; transition: background .15s; }
+  .check input::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; }
+  .check input:checked { background: var(--accent); }
+  .check input:checked::after { transform: translateX(14px); }
+  .check input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .holder-box .big { font-size: 15px; font-weight: 600; }
   .inline { display: flex; gap: 8px; }
   .inline .input { flex: 1; }
@@ -442,6 +449,8 @@ async function api(path, { method = 'GET', body } = {}) {
   return json;
 }
 
+const ios_ = (d) => d.platform === 'ios';
+
 // Run an action, show the result, refresh. Buttons are disabled while it runs.
 async function act(btn, fn, okText) {
   if (btn) btn.disabled = true;
@@ -683,7 +692,7 @@ function renderPanel(full = false) {
   $('p-title').textContent = d.name;
   $('p-sub').textContent = `#${d.id}${d.assetTag ? ' \u00b7 ' + d.assetTag : ''} \u00b7 ${osName(d.platform)}${d.osVersion ? ' ' + d.osVersion : ''}${d.tracked ? '' : ' \u00b7 no app'}`;
 
-  const editing = !full && $('p-body').contains(document.activeElement) && document.activeElement.matches('input, textarea, select');
+  const editing = !full && $('p-body').contains(document.activeElement) && document.activeElement.matches('input:not([type=checkbox]), textarea, select');
   const loc = whereText(d);
   const history = S.data.events.filter((e) => e.device_id === d.id).slice(0, 12);
 
@@ -713,6 +722,58 @@ function renderPanel(full = false) {
       <dt>Added</dt><dd>${esc(when(d.createdAt))}</dd>
     </dl>`;
 
+  const r = d.ring;
+  const ringing = r && (r.status === 'waiting' || r.status === 'ringing');
+  const lastWith = history.find((e) => e.action === 'return' || e.action === 'auto_return')?.user_name;
+  const ios = d.platform === 'ios';
+  const pushTag = !ios || !d.pushProblem ? '' : `<div class="tag bad" style="white-space:normal">${d.pushProblem === 'no-key' ? 'Apple push isn\u2019t set up on the server, so this only works while DeviceTrack is open on it. See the README.'
+    : d.pushProblem === 'no-token' ? 'It isn\u2019t registered for push yet. Open DeviceTrack on it once, with notifications allowed.'
+    : `Apple didn\u2019t accept the last push: ${esc(d.pushProblem)}`}</div>`;
+  const ringState = !r ? '' : ios && r.supported && r.status === 'waiting' ? d.pushProblem ? 'Waiting for someone to open DeviceTrack on it.' : 'Sending alerts. If it\u2019s offline, it rings if it connects within 25 minutes.'
+    : ios && r.supported && !r.status ? 'It sounds an alert for 2 minutes. On mute it only vibrates, unless DeviceTrack is open on it.'
+    : !r.supported ? 'Update the DeviceTrack app on this phone to ring it.'
+    : r.status === 'ringing' ? '<span class="tag warn">Ringing now</span>'
+    : r.status === 'waiting' ? (r.online ? 'Reaching the phone\u2026' : `The phone is offline. It rings if it connects within 30 minutes${d.wifiOff ? ' (it looks about every 15 minutes)' : ''}.`)
+    : r.status === 'found' ? `<span class="tag ok">Found</span> ${esc(when(r.at))}`
+    : r.status === 'timeout' ? `It rang ${esc(when(r.at))}, but nobody stopped it.`
+    : r.status === 'expired' ? 'It didn\u2019t connect in time, so it didn\u2019t ring.'
+    : r.online ? 'Online. It rings loudly, even when locked or on silent.' : 'Offline right now. It rings once it connects.';
+  const clue = [!d.holder && lastWith && `last with ${lastWith}`, loc.text, d.battery != null && `battery ${d.battery}%`].filter(Boolean).join(' \u00b7 ');
+  const ringHtml = !r ? '' : `<div><h3 class="section-title">Find this phone</h3><div class="holder-box">
+      <div>${ringState}</div>
+      ${r.supported ? pushTag : ''}
+      ${r.supported && !ios && !r.online ? `<div class="t-muted" style="white-space:normal">Seen ${d.lastSeen ? esc(when(d.lastSeen)) : 'never'} \u00b7 ${esc(clue)}</div>` : ''}
+      <div><button class="btn ${ringing ? '' : 'primary'}" type="button" data-act="${ringing ? 'ring-stop' : 'ring'}" ${r.supported ? '' : 'disabled'}>${ringing ? 'Stop' : 'Ring phone'}</button></div>
+      ${ios ? '' : `<label class="check"><input type="checkbox" role="switch" data-wifi ${d.wifiOff ? 'checked' : ''}>
+        <span>Turn Wi-Fi off after a return<small>Saves some battery, but ringing can then take 15 minutes or more.</small></span></label>`}
+    </div></div>`;
+
+  const l = d.locate;
+  const offline = r && !ios && !r.online;
+  const quiet = l && Date.now() - new Date(l.askedAt) > 45000; // asked a while ago, and nothing heard yet
+  const locState = !l ? '' : !l.supported ? 'Update the DeviceTrack app on this phone to get its location.'
+    : l.status === 'waiting' && (offline || (quiet && !l.problem)) ? (ios ? d.pushProblem ? 'Waiting for someone to open DeviceTrack on it.' : 'Waiting for it. Apple decides when it wakes up; it also answers when someone opens DeviceTrack.' : 'Waiting for the phone. It sends its location as soon as it connects, however long that takes.')
+    : l.status === 'waiting' && !l.problem ? 'Asking the phone\u2026 this can take half a minute.'
+    : l.problem === 'off' && ios ? '<span class="tag bad">Location is off</span> Turn on Location Services in its settings. It keeps trying.'
+    : l.problem === 'off' ? '<span class="tag bad">Location is off</span> Turn it on in the phone\u2019s settings, or set the phone up once over USB so it can do that itself (see the README). It keeps trying.'
+    : l.problem === 'denied' ? '<span class="tag bad">Not allowed</span> Open DeviceTrack on the phone and allow location all the time. It keeps trying.'
+    : l.problem === 'failed' ? `The phone can\u2019t work out where it is yet. It tries again${ios ? '' : ' every few minutes'}.`
+    : l.place ? '' : 'The phone only sends it when you ask. The activity log shows who asked.';
+  const place = l?.place, wifi = l?.wifi;
+  const locHtml = !l ? '' : `<div><h3 class="section-title">Get location</h3><div class="holder-box">
+      ${locState ? `<div>${locState}</div>` : ''}
+      ${l.status === 'waiting' ? `<div class="t-muted" style="white-space:normal">Asked ${esc(when(l.askedAt))}${l.triedAt ? ` \u00b7 last try ${esc(when(l.triedAt))}` : ''} \u00b7 stays open until it\u2019s found or you cancel</div>` : ''}
+      ${l.status === 'waiting' && (place || wifi) ? '<div class="t-muted">Last known:</div>' : ''}
+      ${wifi ? `<div><div class="big">${esc(wifi.name || 'Wi-Fi point without a name')}</div>
+        <div class="t-muted" style="white-space:normal">${esc([wifi.ssid && `Wi-Fi \u201c${wifi.ssid}\u201d`, wifi.bssid, when(wifi.at)].filter(Boolean).join(' \u00b7 '))}</div></div>` : ''}
+      ${place ? `<div><a href="https://www.google.com/maps/search/?api=1&query=${Number(place.lat)},${Number(place.lng)}" target="_blank" rel="noopener noreferrer">Open on the map</a>
+        <div class="t-muted" style="white-space:normal">${place.accuracy != null ? `within about ${Math.max(1, Math.round(place.accuracy))} m \u00b7 ` : ''}${esc(when(place.at))}</div></div>` : ''}
+      <div><button class="btn" type="button" data-act="${l.status === 'waiting' ? 'locate-stop' : 'locate'}" ${l.supported ? '' : 'disabled'}>${l.status === 'waiting' ? 'Cancel' : 'Get location'}</button></div>
+      ${wifi ? `<label class="f">Name this Wi-Fi point
+        <div class="inline"><input class="input" id="p-wifi" maxlength="60" data-bssid="${esc(wifi.bssid)}" value="${esc(wifi.name || '')}" placeholder="Office 305, meeting room">
+        <button class="btn" type="button" data-act="wifi-point">Save</button></div></label>` : ''}
+    </div></div>`;
+
   const historyHtml = history.length
     ? `<ul class="timeline">${history.map((e) => `<li><span class="when">${esc(when(e.at))}</span><span>${eventText(e)}</span></li>`).join('')}</ul>`
     : '<div class="t-muted">Nothing yet.</div>';
@@ -736,6 +797,8 @@ function renderPanel(full = false) {
   if (full || !editing) {
     $('p-body').innerHTML = `
       <div>${holderHtml}</div>
+      ${ringHtml}
+      ${locHtml}
       <div><h3 class="section-title">Details</h3>${facts}</div>
       <div><h3 class="section-title">Edit</h3>${editHtml}</div>
       <div><h3 class="section-title">Recent history</h3>${historyHtml}</div>`;
@@ -755,6 +818,15 @@ $('p-body').addEventListener('click', async (e) => {
     await act(b, () => api(`/devices/${id}/checkout`, { method: 'POST', body: { userId } }), `${d.name} assigned to ${name}.`);
   } else if (act_ === 'return') {
     await act(b, () => api(`/devices/${id}/return`, { method: 'POST' }), `${d.name} marked as returned.`);
+  } else if (act_ === 'ring' || act_ === 'ring-stop') {
+    const on = act_ === 'ring';
+    await act(b, () => api(`/devices/${id}/ring`, { method: 'POST', body: { on } }), on ? (ios_(d) ? (d.pushProblem ? `${d.name} can\u2019t get alerts now. See its panel.` : `Sending alerts to ${d.name}.`) : d.ring.online ? `Ringing ${d.name}\u2026` : `${d.name} is offline. It rings if it connects within 30 minutes.`) : `Stopped ringing ${d.name}.`);
+  } else if (act_ === 'locate' || act_ === 'locate-stop') {
+    const on = act_ === 'locate';
+    await act(b, () => api(`/devices/${id}/locate`, { method: 'POST', body: { on } }), on ? `Asked ${d.name} where it is.` : 'Request cancelled.');
+  } else if (act_ === 'wifi-point') {
+    const el = $('p-wifi');
+    await act(b, () => api(`/devices/${id}/wifi-point`, { method: 'POST', body: { bssid: el.dataset.bssid, name: el.value } }), el.value.trim() ? 'Wi-Fi point named.' : 'Name removed.');
   } else if (act_ === 'maint') {
     const ok = await confirmBox('Move to maintenance?', d.holder
       ? `${d.name} will be marked as returned from ${d.holder.name}, and nobody can check it out until it is back in service.`
@@ -764,6 +836,13 @@ $('p-body').addEventListener('click', async (e) => {
     await act(b, () => api(`/devices/${id}`, { method: 'PATCH', body: { maintenance: false } }), `${d.name} is back in service.`);
   }
   renderPanel(true);
+});
+$('p-body').addEventListener('change', async (e) => {
+  if (!e.target.matches('[data-wifi]') || S.openDevice == null) return;
+  const id = S.openDevice, wifiOff = e.target.checked;
+  await act(e.target, () => api(`/devices/${id}`, { method: 'PATCH', body: { wifiOff } }), wifiOff ? 'Wi-Fi goes off after a return.' : 'Wi-Fi stays on after a return.');
+  renderPanel(true);
+  $('p-body').querySelector('[data-wifi]')?.focus();
 });
 $('p-body').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -875,7 +954,7 @@ $('add-dev-form').addEventListener('submit', async (e) => {
 // ---------- activity view ----------
 const ACTIONS = {
   checkout: ['Checked out', 'ok'], return: ['Returned', ''], auto_return: ['Auto-returned', 'warn'], moved: ['Moved', ''],
-  enrolled: ['Enrolled', ''], added: ['Added', ''], edited: ['Edited', ''], removed: ['Removed', 'bad'], developer: ['Developer', ''],
+  enrolled: ['Enrolled', ''], added: ['Added', ''], edited: ['Edited', ''], removed: ['Removed', 'bad'], developer: ['Developer', ''], ring: ['Ring', ''], location: ['Location', ''],
 };
 function eventText(e) {
   const [label] = ACTIONS[e.action] || [e.action];
@@ -891,7 +970,7 @@ function renderActivity() {
   const q = S.f.aq.trim().toLowerCase();
   const list = S.data.events.filter((e) => {
     if (S.f.action === 'return' && !['return', 'auto_return'].includes(e.action)) return false;
-    if (S.f.action === 'admin' && !['enrolled', 'added', 'edited', 'removed', 'developer'].includes(e.action)) return false;
+    if (S.f.action === 'admin' && !['enrolled', 'added', 'edited', 'removed', 'developer', 'ring', 'location'].includes(e.action)) return false;
     if (S.f.action && !['return', 'admin'].includes(S.f.action) && e.action !== S.f.action) return false;
     return !q || [e.device_name, e.user_name, e.actor, e.detail].some((v) => v && v.toLowerCase().includes(q));
   });

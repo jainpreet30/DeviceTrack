@@ -32,6 +32,8 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
         NSLocalNetworkUsageDescription: DeviceTrack connects to its server on the office network.
+        NSLocationWhenInUseUsageDescription: Lets your team find this device when someone asks for its location on the DeviceTrack dashboard.
+        NSLocationAlwaysAndWhenInUseUsageDescription: Lets your team find this device when someone asks for its location on the DeviceTrack dashboard, also while the app is closed.
         UILaunchScreen: {}
         UIUserInterfaceStyle: Light                 # one light theme on every screen
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
@@ -41,7 +43,7 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         DTAppGroup: $(APP_GROUP_ID)
-        UIBackgroundModes: [fetch, remote-notification]
+        UIBackgroundModes: [fetch, remote-notification, location] # location: only for a moment, when the dashboard asks
         BGTaskSchedulerPermittedIdentifiers: [com.devicetrack.refresh]
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
@@ -53,6 +55,8 @@ targets:
       properties:
         aps-environment: development
         com.apple.security.application-groups: [$(APP_GROUP_ID)]
+        com.apple.developer.networking.wifi-info: true                    # which Wi-Fi point it's on
+        com.apple.developer.usernotifications.time-sensitive: true        # ringing gets through Focus
     dependencies:
       - target: DeviceTrackWidget
   DeviceTrackWidget:

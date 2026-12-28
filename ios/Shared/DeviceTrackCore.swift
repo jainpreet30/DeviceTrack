@@ -92,7 +92,6 @@ struct DTState: Codable {
     let lastHolderId: String?
     /// Not used for this long: the server marks it returned. 0 = never.
     let autoReturnHours: Double?
-
     /// Everyone except whoever already has the phone, A–Z.
     var otherUsers: [DTUser] {
         users.filter { $0.id != holder?.id }
@@ -206,6 +205,17 @@ final class DTStore {
         get { d.bool(forKey: "lockAfterReturn") }
         set { d.set(newValue, forKey: "lockAfterReturn") }
     }
+    /// That shortcut also turns Wi-Fi off. Then the phone can't be found until the next check-in.
+    /// Not set yet: from before this was a choice, when it always did.
+    var returnTurnsWifiOff: Bool {
+        get { d.object(forKey: "returnTurnsWifiOff") as? Bool ?? lockAfterReturn }
+        set { d.set(newValue, forKey: "returnTurnsWifiOff") }
+    }
+    /// iOS shows its question about "Always" only once.
+    var askedAlways: Bool {
+        get { d.bool(forKey: "askedAlways") }
+        set { d.set(newValue, forKey: "askedAlways") }
+    }
     var wifiTurnedOff: Bool {
         get { d.bool(forKey: "wifiTurnedOff") }
         set { d.set(newValue, forKey: "wifiTurnedOff") }
@@ -214,7 +224,7 @@ final class DTStore {
     var enrolled: Bool { !serverURL.isEmpty && !token.isEmpty }
 
     func clear() {
-        for key in ["serverURL", "token", "state", "snoozedUntil", "queue", "refused", "lockAfterReturn", "wifiTurnedOff"] { d.removeObject(forKey: key) }
+        for key in ["serverURL", "token", "state", "snoozedUntil", "queue", "refused", "lockAfterReturn", "returnTurnsWifiOff", "wifiTurnedOff"] { d.removeObject(forKey: key) }
     }
 }
 
@@ -364,6 +374,27 @@ enum Api {
         let s = try await perform(PendingAction(path: "/return", office: office))
         DTStore.shared.snoozedUntil = nil // the next person gets asked
         return s
+    }
+
+    /// What the dashboard wants from this phone now. See Finder.
+    struct Commands: Decodable {
+        let ring: String?
+        let locate: String?
+    }
+
+    /// `locate=` tells the server this version can send its location.
+    static func commands() async throws -> Commands {
+        try await call("GET", "/commands?locate=", timeout: 6)
+    }
+
+    static func ringReport(id: String, state: String) async throws {
+        struct Ok: Decodable { let ok: Bool }
+        let _: Ok = try await call("POST", "/ring", body: ["id": id, "state": state], timeout: 6)
+    }
+
+    static func sendLocation(_ body: [String: Any]) async throws {
+        struct Ok: Decodable { let ok: Bool }
+        let _: Ok = try await call("POST", "/location", body: body, timeout: 6)
     }
 
     static func registerPush(token: String, env: String) async throws {

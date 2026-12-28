@@ -7,11 +7,15 @@ const DEVICE_SELECT = `
   select d.id, d.name, d.platform, d.model, d.manufacturer, d.os_version, d.office, d.last_office,
          d.last_seen, d.last_ip, d.battery, d.charging, d.last_unlock_at, d.push_token, d.push_env,
          d.last_push_at, d.missing_notified, d.created_at, d.asset_tag, d.notes, d.maintenance, d.tracked,
+         d.ring_id, d.ring_status, d.ring_at, d.ring_ready, d.wifi_off,
+         d.loc_ready, d.loc_id, d.loc_status, d.loc_problem, d.loc_tried_at, d.loc_asked_at, d.loc_by, d.loc_lat, d.loc_lng, d.loc_accuracy, d.loc_at,
+         d.loc_bssid, d.loc_ssid, d.loc_wifi_at, w.name as loc_point,
          s.id as session_id, s.user_id as holder_id, u.name as holder_name, u.handle as holder_handle,
          s.started_at as held_since, s.last_reminded_at
     from devices d
     left join sessions s on s.device_id = d.id and s.ended_at is null
-    left join users u on u.chat_id = s.user_id`;
+    left join users u on u.chat_id = s.user_id
+    left join wifi_points w on w.bssid = d.loc_bssid`;
 
 export function createStore(db) {
   const one = async (sql, params) => (await db.query(sql, params))[0] ?? null;
@@ -101,7 +105,7 @@ export function createStore(db) {
     },
 
     /** Dashboard edits. Only the given fields change. Office can only be set for devices without the app. */
-    async updateDevice(id, { name, assetTag, notes, maintenance, model, osVersion, office }) {
+    async updateDevice(id, { name, assetTag, notes, maintenance, model, osVersion, office, wifiOff }) {
       await db.query(
         `update devices set
             name        = coalesce($2, name),
@@ -110,7 +114,8 @@ export function createStore(db) {
             maintenance = coalesce($7, maintenance),
             model       = case when $8::boolean then $9 else model end,
             os_version  = case when $10::boolean then $11 else os_version end,
-            last_office = case when $12::boolean and not tracked then $13 else last_office end
+            last_office = case when $12::boolean and not tracked then $13 else last_office end,
+            wifi_off    = coalesce($14, wifi_off)
           where id = $1`,
         [id, name || null,
           assetTag !== undefined, assetTag || null,
@@ -118,7 +123,8 @@ export function createStore(db) {
           typeof maintenance === 'boolean' ? maintenance : null,
           model !== undefined, model || null,
           osVersion !== undefined, osVersion || null,
-          office !== undefined, office || null],
+          office !== undefined, office || null,
+          typeof wifiOff === 'boolean' ? wifiOff : null],
       );
       return store.getDevice(id);
     },
@@ -129,6 +135,35 @@ export function createStore(db) {
       db.query('update devices set push_token = $2, push_env = $3 where id = $1', [id, token, env]),
     markPushed: (id, now = new Date()) => db.query('update devices set last_push_at = $2 where id = $1', [id, now]),
     markMissingNotified: (id) => db.query('update devices set missing_notified = true where id = $1', [id]),
+
+    // ---------- ring ----------
+    setRing: (id, { ringId, status, at }) =>
+      db.query('update devices set ring_id = $2, ring_status = $3, ring_at = $4 where id = $1', [id, ringId, status, at]),
+    setRingStatus: (id, ringId, status, at) =>
+      db.query('update devices set ring_status = $3, ring_at = $4 where id = $1 and ring_id = $2', [id, ringId, status, at]),
+    setRingReady: (id) => db.query('update devices set ring_ready = true where id = $1', [id]),
+
+    // ---------- location ----------
+    setLocateReady: (id) => db.query('update devices set loc_ready = true where id = $1', [id]),
+    askLocation: (id, { locId, by, at }) =>
+      db.query(`update devices set loc_id = $2, loc_status = 'waiting', loc_problem = null, loc_tried_at = null, loc_by = $3, loc_asked_at = $4 where id = $1`, [id, locId, by, at]),
+    cancelLocation: (id) => db.query(`update devices set loc_status = null where id = $1 and loc_status = 'waiting'`, [id]),
+    /** With a problem the request stays open. Keeps the previous place when there's no new one. */
+    async saveLocation(id, { problem, place, wifi, at }) {
+      await db.query('update devices set loc_status = $2, loc_problem = $3, loc_tried_at = $4 where id = $1',
+        [id, problem ? 'waiting' : 'done', problem, at]);
+      if (place) {
+        await db.query('update devices set loc_lat = $2, loc_lng = $3, loc_accuracy = $4, loc_at = $5 where id = $1',
+          [id, place.lat, place.lng, place.accuracy, place.at]);
+      }
+      if (place || wifi) {
+        await db.query('update devices set loc_bssid = $2, loc_ssid = $3, loc_wifi_at = $4 where id = $1',
+          [id, wifi?.bssid ?? null, wifi?.ssid ?? null, wifi?.at ?? null]);
+      }
+    },
+    nameWifiPoint: (bssid, name) => (name
+      ? db.query('insert into wifi_points (bssid, name) values ($1, $2) on conflict (bssid) do update set name = excluded.name', [bssid, name])
+      : db.query('delete from wifi_points where bssid = $1', [bssid])),
 
     // ---------- sessions ----------
     async endSession(deviceId, reason, now = new Date()) {

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @EnvironmentObject var model: AppModel
+    @ObservedObject private var finder = Finder.shared
 
     var body: some View {
         NavigationStack {
@@ -10,6 +11,50 @@ struct ContentView: View {
         .fullScreenCover(isPresented: $model.showCheckIn) {
             CheckInView().environmentObject(model)
         }
+        .task { await model.watch() }
+        // Over everything, also over the check-in screen: a cover can't be shown on top of another one.
+        .onChange(of: finder.ringing) { _, id in RingWindow.show(id) }
+    }
+}
+
+// MARK: - Someone is looking for this phone
+
+/// Its own window, so it covers whatever is open.
+@MainActor
+enum RingWindow {
+    private static var window: UIWindow?
+
+    static func show(_ id: String?) {
+        window?.isHidden = true
+        window = nil
+        guard let id, let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive }) else { return }
+        let w = UIWindow(windowScene: scene)
+        w.windowLevel = .alert
+        w.rootViewController = UIHostingController(rootView: RingView(id: id))
+        w.isHidden = false
+        window = w
+    }
+}
+
+private struct RingView: View {
+    let id: String
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Text("Someone is looking for this \(DT.kind)").font(.largeTitle.bold()).multilineTextAlignment(.center)
+            Text(DTStore.shared.state?.device.name ?? "").foregroundStyle(Look.muted)
+            Button { Task { await Finder.shared.found(id) } } label: {
+                Text("Found it").font(.title2.bold()).frame(maxWidth: .infinity, minHeight: 72)
+            }
+            .buttonStyle(FilledButton())
+            .frame(maxWidth: 480)
+            .padding(.top, 28)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Look.page.ignoresSafeArea())
+        .preferredColorScheme(.light)
     }
 }
 
@@ -87,6 +132,8 @@ struct StatusView: View {
     @State private var confirmUnenroll = false
     @State private var pickOffice = false
     @State private var lockAfterReturn = DTStore.shared.lockAfterReturn
+    @State private var returnTurnsWifiOff = DTStore.shared.returnTurnsWifiOff
+    @ObservedObject private var finder = Finder.shared
 
     private var held: Bool { model.state?.holder != nil }
     private var offices: [DTOffice] { model.state?.offices ?? [] }
@@ -159,11 +206,27 @@ struct StatusView: View {
                     SetupStep(n: 3, title: "Check in when testing starts",
                               detail: "Shortcuts → Automation → + → App → choose the apps you test (or Settings) → Is Opened → Run Immediately → New Blank Automation. On iOS 26 or later, add “Require check-in”. On older versions, add “Does this device need check-in?”, then “If” (result is true), and put “Check in to DeviceTrack” inside the If. It only asks when nobody has the \(DT.kind). Don't choose DeviceTrack or Shortcuts.")
                     SetupStep(n: 4, title: "Notifications",
-                              detail: "Allow notifications for DeviceTrack so “Who's using this \(DT.kind)?” reminders arrive.")
+                              detail: "Allow notifications for DeviceTrack so “Who's using this \(DT.kind)?” reminders arrive, and so it can ring when someone is looking for it.")
                     SetupStep(n: 5, title: "Lock after returning",
-                              detail: "Shortcuts → + → name it exactly “\(LockShortcut.returned)” → add “Set Wi-Fi” (Off), then “Lock Screen”. Make a second one named “\(LockShortcut.checkedIn)” with “Set Wi-Fi” (On). Then turn this on:")
+                              detail: "Shortcuts → + → name it exactly “\(LockShortcut.returned)” → add “Lock Screen”. Then turn this on:")
                     Toggle("Lock after returning", isOn: $lockAfterReturn)
-                        .onChange(of: lockAfterReturn) { _, on in DTStore.shared.lockAfterReturn = on }
+                        .onChange(of: lockAfterReturn) { _, on in
+                            DTStore.shared.returnTurnsWifiOff = returnTurnsWifiOff // before it follows the other switch
+                            DTStore.shared.lockAfterReturn = on
+                        }
+                    if lockAfterReturn {
+                        Toggle("My shortcut also turns Wi-Fi off", isOn: $returnTurnsWifiOff)
+                            .onChange(of: returnTurnsWifiOff) { _, on in DTStore.shared.returnTurnsWifiOff = on }
+                        Text("Better leave Wi-Fi on: without it this \(DT.kind) can't be found. If you do turn it off, make a second shortcut named “\(LockShortcut.checkedIn)” with “Set Wi-Fi” (On).")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    SetupStep(n: 6, title: "Find a lost \(DT.kind)",
+                              detail: "Lets the dashboard ask where this \(DT.kind) is. Only when someone asks, and the activity log shows who. Choose “Allow While Using App”, tap the button again, then “Change to Always Allow”. Keep Precise Location on.")
+                    if finder.locationAllowed {
+                        Text("✓ Location is allowed").font(.footnote).foregroundStyle(.green)
+                    } else {
+                        Button("Allow location") { finder.askForLocation() }.font(.footnote.bold()).buttonStyle(.borderless)
+                    }
                 }
             }
 

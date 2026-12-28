@@ -53,19 +53,45 @@ object ScreenLock {
     }
 }
 
-/** Wi-Fi off once the phone is returned, back on when someone checks in (their check-in needs it to reach the server). */
+/**
+ * Wi-Fi normally stays on after a return, so the phone can be found. For phones switched to it on the dashboard it goes
+ * off, and back on when someone checks in (their check-in needs it to reach the server).
+ */
 @Suppress("DEPRECATION") // works because the app targets Android 9 (see build.gradle)
 object WifiSwitch {
     private fun wifi(ctx: Context) = ctx.applicationContext.getSystemService(WifiManager::class.java)
 
     fun returned(ctx: Context) {
         val prefs = Prefs(ctx)
+        if (prefs.state()?.wifiOff != true) {
+            prefs.wifiOffWhenSent = false
+            return
+        }
         if (prefs.queue.isNotEmpty()) {
             prefs.wifiOffWhenSent = true
             return
         }
         prefs.wifiOffWhenSent = false
         if (wifi(ctx).isWifiEnabled && runCatching { wifi(ctx).setWifiEnabled(false) }.getOrDefault(false)) prefs.wifiTurnedOff = true
+    }
+
+    /** The setting may have changed: a phone that should stay reachable gets its Wi-Fi back. */
+    fun follow(ctx: Context) {
+        val prefs = Prefs(ctx)
+        if (prefs.wifiTurnedOff && prefs.state()?.wifiOff != true) checkedIn(ctx)
+    }
+
+    /** Wi-Fi is off because we turned it off: on for a moment, to hear if someone is looking for the phone. */
+    fun peek(ctx: Context): Boolean {
+        val prefs = Prefs(ctx)
+        if (!prefs.wifiTurnedOff || wifi(ctx).isWifiEnabled) return false
+        return runCatching { wifi(ctx).setWifiEnabled(true) }.getOrDefault(false)
+    }
+
+    fun endPeek(ctx: Context) {
+        val prefs = Prefs(ctx)
+        // Checked in or switched to stay on in the meantime: leave it on.
+        if (prefs.wifiTurnedOff && prefs.state()?.holderId == null) runCatching { wifi(ctx).setWifiEnabled(false) }
     }
 
     /** Call after talking to the server: a return made offline may have been sent just now. */

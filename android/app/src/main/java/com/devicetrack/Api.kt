@@ -32,6 +32,12 @@ data class DtState(
     val autoReturnMs: Long = 0,
     /** Who returned it last. Preselected at the next check-in. */
     val lastHolderId: String? = null,
+    /** Set while the dashboard wants this phone to ring. A new id for each time. */
+    val ringId: String? = null,
+    /** Turn Wi-Fi off after a return? Set per phone on the dashboard. */
+    val wifiOff: Boolean = false,
+    /** Set while the dashboard wants to know where this phone is. A new id for each time. */
+    val locateId: String? = null,
 ) {
     companion object {
         fun parse(o: JSONObject): DtState {
@@ -55,6 +61,9 @@ data class DtState(
                 } ?: emptyList(),
                 autoReturnMs = (o.optDouble("autoReturnHours", 2.0) * 3600_000).toLong(),
                 lastHolderId = if (o.isNull("lastHolderId")) null else o.getString("lastHolderId"),
+                ringId = if (o.isNull("ring")) null else o.getString("ring"),
+                wifiOff = o.optBoolean("wifiOffAfterReturn"),
+                locateId = if (o.isNull("locate")) null else o.getString("locate"),
             )
         }
     }
@@ -139,6 +148,29 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("wifiOffWhenSent", false)
         set(v) = sp.edit().putBoolean("wifiOffWhenSent", v).apply()
 
+    /** The last ring this phone acted on, so it doesn't ring twice for one click. */
+    var lastRing: String
+        get() = sp.getString("lastRing", "") ?: ""
+        set(v) = sp.edit().putString("lastRing", v).apply()
+    /** How that went ("found <id>"), until the server knows. */
+    var ringReport: String
+        get() = sp.getString("ringReport", "") ?: ""
+        set(v) = sp.edit().putString("ringReport", v).apply()
+
+    /** The last location request this phone answered. */
+    var lastLocate: String
+        get() = sp.getString("lastLocate", "") ?: ""
+        set(v) = sp.edit().putString("lastLocate", v).apply()
+    /** That answer, until the server has it. */
+    var locateReport: String
+        get() = sp.getString("locateReport", "") ?: ""
+        set(v) = sp.edit().putString("locateReport", v).apply()
+
+    /** We switched location on to answer, and it has to go off again. Saved, in case the app is stopped in between. */
+    var locationTurnedOn: Boolean
+        get() = sp.getBoolean("locationTurnedOn", false)
+        set(v) = sp.edit().putBoolean("locationTurnedOn", v).commit().let { }
+
     fun listen(l: SharedPreferences.OnSharedPreferenceChangeListener) = sp.registerOnSharedPreferenceChangeListener(l)
     fun unlisten(l: SharedPreferences.OnSharedPreferenceChangeListener) = sp.unregisterOnSharedPreferenceChangeListener(l)
 
@@ -157,17 +189,19 @@ class Prefs(ctx: Context) {
 /**
  * Tiny JSON client for the DeviceTrack server. Call from a background thread.
  *
- * Check-outs and returns also work offline: they're saved on the phone, shown straight away, and sent
- * in order before the next request that gets through.
+ * Check-outs and returns never wait for the server: they're saved on the phone, shown straight away, and sent
+ * in order before the next request that gets through. Ask the service to send them (ACTION_REFRESH).
  */
 class Api(private val prefs: Prefs) {
 
-    private fun call(method: String, path: String, body: JSONObject? = null, auth: Boolean = true, base: String = prefs.serverUrl): JSONObject {
+    private fun call(method: String, path: String, body: JSONObject? = null, auth: Boolean = true, base: String = prefs.serverUrl,
+                     readMs: Int = 8000, onOpen: (HttpURLConnection) -> Unit = {}): JSONObject {
         val conn = URL(base.trimEnd('/') + "/api" + path).openConnection() as HttpURLConnection
         try {
             conn.requestMethod = method
             conn.connectTimeout = 6000
-            conn.readTimeout = 8000
+            conn.readTimeout = readMs
+            onOpen(conn)
             conn.setRequestProperty("Content-Type", "application/json")
             conn.setRequestProperty("Accept", "application/json")
             if (auth) conn.setRequestProperty("Authorization", "Bearer ${prefs.token}")
@@ -191,10 +225,13 @@ class Api(private val prefs: Prefs) {
         }
     }
 
-    /** Saves and returns the state from a response. */
-    private fun keep(o: JSONObject): DtState {
+    /** Saves the state from a response, with whatever still has to be sent on top. [sent]: the action it answers. */
+    private fun keep(o: JSONObject, sent: String? = null): DtState = synchronized(SAVED) {
+        val waiting = prefs.queue.filter { it.id != sent }
         prefs.stateJson = o.toString()
-        return DtState.parse(o)
+        waiting.forEach { applyLocally(it) }
+        if (sent != null) prefs.queue = waiting
+        prefs.state()!!
     }
 
     fun enroll(serverUrl: String, enrollKey: String, name: String, model: String, manufacturer: String, osVersion: String, hardwareId: String): DtState {
@@ -208,34 +245,25 @@ class Api(private val prefs: Prefs) {
         return keep(res.getJSONObject("state"))
     }
 
-    /** Saves the action, then sends everything that's waiting. Offline: returns what the phone shows meanwhile. */
-    private fun perform(a: PendingAction): DtState = synchronized(LOCK) {
+    /** Saves the action and returns what the phone shows from now on. Quick: doesn't touch the network. */
+    private fun perform(a: PendingAction): DtState = synchronized(SAVED) {
+        applyLocally(a)
         prefs.queue = prefs.queue + a
-        try {
-            flush(mine = a.id)
-        } catch (e: IOException) {
-            android.util.Log.d("DeviceTrack", "saved offline: ${a.path} (${e.message})")
-        }
         prefs.state()!!
     }
 
-    /** Sends saved actions in order. Throws IOException if still offline, ApiException if [mine] is refused. */
-    private fun flush(mine: String? = null) {
+    /** Sends saved actions in order. Throws IOException if offline. Call with [LOCK] held. */
+    private fun flush() {
         var refused = false
         while (true) {
             val a = prefs.queue.firstOrNull() ?: break
             try {
-                keep(call("POST", a.path, a.body()))
-                prefs.queue = prefs.queue.filter { it.id != a.id }
+                keep(call("POST", a.path, a.body()), sent = a.id)
             } catch (e: ApiException) {
                 if (e.code == 401) throw e // removed on the server; keep them in case it's enrolled again
-                prefs.queue = prefs.queue.filter { it.id != a.id }
-                if (a.id == mine) throw e
+                synchronized(SAVED) { prefs.queue = prefs.queue.filter { it.id != a.id } }
                 prefs.refused = listOfNotNull(a.name, e.message).joinToString(": ")
                 refused = true
-            } catch (e: IOException) {
-                prefs.queue.forEach { applyLocally(it) }
-                throw e
             }
         }
         if (refused) runCatching { keep(call("GET", "/state")) }
@@ -279,10 +307,47 @@ class Api(private val prefs: Prefs) {
     fun checkoutNew(name: String, officeId: String? = null): DtState =
         perform(PendingAction("/checkout-new", name = name, office = officeId))
 
-    private companion object {
+    /**
+     * Waits until the server has something new for this phone, or a few minutes. Doesn't hold up other requests.
+     * Throws when offline.
+     */
+    fun listen(onOpen: (HttpURLConnection) -> Unit) {
+        val s = prefs.state()
+        val res = call("GET", "/commands?wait=$LISTEN_S&ring=${s?.ringId.orEmpty()}&wifiOff=${if (s?.wifiOff == true) 1 else 0}&locate=${s?.locateId.orEmpty()}",
+            readMs = (LISTEN_S + 20) * 1000, onOpen = onOpen)
+        synchronized(SAVED) {
+            val saved = prefs.stateJson.takeIf { it.isNotEmpty() }?.let { JSONObject(it) } ?: return
+            for (k in listOf("ring", "wifiOffAfterReturn", "locate")) if (res.has(k)) saved.put(k, res.get(k))
+            prefs.stateJson = saved.toString()
+        }
+    }
+
+    /** Tells the server how the last ring is going, if it doesn't know yet. */
+    fun sendRingReport() = synchronized(REPORT) {
+        val r = prefs.ringReport
+        if (r.isEmpty()) return
+        val (state, id) = r.split(" ")
+        call("POST", "/ring", JSONObject().put("id", id).put("state", state))
+        if (prefs.ringReport == r) prefs.ringReport = ""
+    }
+
+    /** Sends where the phone is, if the server asked and doesn't know yet. */
+    fun sendLocation() = synchronized(REPORT) {
+        val r = prefs.locateReport
+        if (r.isEmpty()) return
+        call("POST", "/location", JSONObject(r))
+        if (prefs.locateReport == r) prefs.locateReport = ""
+    }
+
+    companion object {
+        /** How long the server may keep us waiting, in seconds. */
+        const val LISTEN_S = 240
+        private val REPORT = Any()
         /** One request at a time across the app and the service, so actions are sent once and in order. */
-        val LOCK = Any()
-        const val NEW = "new:"
+        private val LOCK = Any()
+        /** Guards the saved state and queue. Never held during a request, so nobody waits for the network. */
+        private val SAVED = Any()
+        private const val NEW = "new:"
     }
 }
 

@@ -46,10 +46,15 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>DeviceTrack connects to its server on the office network.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Lets your team find this device when someone asks for its location on the DeviceTrack dashboard, also while the app is closed.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Lets your team find this device when someone asks for its location on the DeviceTrack dashboard.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>
 		<string>remote-notification</string>
+		<string>location</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict/>

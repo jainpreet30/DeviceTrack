@@ -63,7 +63,7 @@ if (config.chat === 'mattermost') {
 if (config.developers.length) await store.seedManualUsers(config.developers);
 
 httpApp.set('trust proxy', config.trustProxy);
-const service = createService({ store, notifier, offices: config.offices, rules: config.rules, fmt });
+const service = createService({ store, notifier, offices: config.offices, rules: config.rules, fmt, pushReady: !!apns });
 
 async function syncUsers() {
   if (!fetchUsers) return 0;
@@ -97,6 +97,7 @@ console.log(`DeviceTrack listening on :${config.port} · chat: ${config.chat} ·
 
 // Keep the developer list fresh, and run the background rules.
 const logErr = (what) => (e) => console.error(`[${what}]`, e?.message || e);
+if (apns) setInterval(() => service.ios.nudge().catch(logErr('push')), 5 * 60 * 1000); // iPhones that still have to say where they are
 if (fetchUsers) {
   syncUsers().then((n) => console.log(`[chat] synced ${n} developers`), logErr('sync'));
   setInterval(() => syncUsers().catch(logErr('sync')), 30 * 60 * 1000); // new teammates show up on phones within 30 min

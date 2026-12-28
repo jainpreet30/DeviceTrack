@@ -17,7 +17,7 @@ function safeEqual(a, b) {
 }
 
 /** What the dashboard shows for one device. Never includes tokens, IPs or push tokens. */
-export function publicDevice(d, { offices, missingDays, now = new Date() }) {
+export function publicDevice(d, { offices, missingDays, ring = null, locate = null, ios = null, now = new Date() }) {
   const status = d.maintenance ? 'maintenance' : d.holder_id ? 'checked_out' : 'available';
   return {
     id: d.id,
@@ -39,13 +39,17 @@ export function publicDevice(d, { offices, missingDays, now = new Date() }) {
     lastUnlock: d.last_unlock_at,
     stale: d.tracked ? isStale(d, missingDays, now) : false,
     createdAt: d.created_at,
+    ring: ring?.view(d) ?? null,
+    pushProblem: d.platform === 'ios' && d.tracked ? ios?.problem(d) ?? null : null,
+    wifiOff: d.wifi_off,
+    locate: locate?.view(d) ?? null,
   };
 }
 
 export function createAdminRouter({ store, service, config }) {
   const router = express.Router();
   router.use(express.json({ limit: '32kb' }));
-  const opts = () => ({ offices: config.offices, missingDays: config.rules.missingDays });
+  const opts = () => ({ offices: config.offices, missingDays: config.rules.missingDays, ring: service.ring, locate: service.locate, ios: service.ios });
 
   router.use((req, res, next) => {
     if (!config.dashboardPassword) {
@@ -111,7 +115,9 @@ export function createAdminRouter({ store, service, config }) {
       model: limited(b.model, 'Model', MAX.model, before.model),
       osVersion: limited(b.osVersion, 'OS version', MAX.osVersion, before.os_version),
       maintenance: typeof b.maintenance === 'boolean' ? b.maintenance : undefined,
+      wifiOff: typeof b.wifiOff === 'boolean' ? b.wifiOff : undefined,
     };
+    if (patch.wifiOff !== undefined && !(before.platform === 'android' && before.tracked)) throw new UserError('Only Android phones with the app can do this.');
     if (b.name !== undefined && !patch.name) throw new UserError('Name cannot be empty.');
     if (b.office !== undefined) {
       if (before.tracked) throw new UserError('This phone reports its own office from its network.');
@@ -122,6 +128,7 @@ export function createAdminRouter({ store, service, config }) {
       await service.giveBack(before.id, { reason: 'returned', via: 'dashboard', actor: req.actor });
     }
     const device = await store.updateDevice(before.id, patch);
+    if (patch.wifiOff !== undefined && patch.wifiOff !== before.wifi_off) service.ring.poke(before.id);
     const changes = [];
     if (patch.name && patch.name !== before.name) changes.push(`renamed from "${before.name}"`);
     if (patch.maintenance !== undefined && patch.maintenance !== before.maintenance) changes.push(patch.maintenance ? 'moved to maintenance' : 'back in service');
@@ -129,6 +136,7 @@ export function createAdminRouter({ store, service, config }) {
       const col = { assetTag: 'asset_tag', notes: 'notes', model: 'model', osVersion: 'os_version' }[k];
       if (b[k] !== undefined && (patch[k] || null) !== (before[col] || null)) changes.push(`${label} updated`);
     }
+    if (patch.wifiOff !== undefined && patch.wifiOff !== before.wifi_off) changes.push(`Wi-Fi ${patch.wifiOff ? 'goes off' : 'stays on'} after a return`);
     if (patch.office !== undefined && patch.office !== before.last_office) changes.push(`office set to ${patch.office ? officeName(config.offices, patch.office) : 'none'}`);
     if (changes.length) await store.logEvent({ action: 'edited', device, actor: req.actor, detail: changes.join(', ') });
     service.changed();
@@ -146,6 +154,49 @@ export function createAdminRouter({ store, service, config }) {
   router.post('/devices/:id/return', async (req, res) => {
     const d = await deviceOr404(req.params.id);
     await service.giveBack(d.id, { reason: 'returned', via: 'dashboard', actor: req.actor });
+    res.json({ device: publicDevice(await store.getDevice(d.id), opts()) });
+  });
+
+  // Apple may take a while, and a ring is repeated: the dashboard doesn't wait for it.
+  const later = (p) => { p.catch((e) => console.error('[push]', e?.message || e)); };
+
+  /** Makes it sound an alarm, or stops that. */
+  router.post('/devices/:id/ring', async (req, res) => {
+    const d = await deviceOr404(req.params.id);
+    const on = req.body?.on;
+    if (typeof on !== 'boolean') throw new UserError('on must be true or false.');
+    const view = service.ring.view(d);
+    if (!view) throw new UserError('Only phones with the app can ring.');
+    if (on && !view.supported) throw new UserError(`Update the DeviceTrack app on ${d.name} first.`);
+    await (on ? service.ring.start(d.id) : service.ring.stop(d.id));
+    later(on ? service.ios.ring(d.id) : service.ios.hush(d.id));
+    if (on) await store.logEvent({ action: 'ring', device: d, actor: req.actor, detail: 'ringing it to find it' });
+    res.json({ device: publicDevice(await store.getDevice(d.id), opts()) });
+  });
+
+  /** Asks the phone where it is, or takes that back. */
+  router.post('/devices/:id/locate', async (req, res) => {
+    const d = await deviceOr404(req.params.id);
+    const on = req.body?.on;
+    if (typeof on !== 'boolean') throw new UserError('on must be true or false.');
+    const view = service.locate.view(d);
+    if (!view) throw new UserError('Only phones with the app can send their location.');
+    if (on && !view.supported) throw new UserError(`Update the DeviceTrack app on ${d.name} first.`);
+    await (on ? service.locate.start(d.id, req.actor) : service.locate.stop(d.id));
+    if (on) later(service.ios.locate(d.id));
+    service.ring.poke(d.id);
+    if (on) await store.logEvent({ action: 'location', device: d, actor: req.actor, detail: 'asked where it is' });
+    res.json({ device: publicDevice(await store.getDevice(d.id), opts()) });
+  });
+
+  /** Names the Wi-Fi access point the phone was on, for every phone seen there. Empty removes the name. */
+  router.post('/devices/:id/wifi-point', async (req, res) => {
+    const d = await deviceOr404(req.params.id);
+    const name = limited(req.body?.name, 'Name', MAX.wifiPoint);
+    if (name === undefined) throw new UserError('Type a name.');
+    if (!d.loc_bssid || req.body.bssid !== d.loc_bssid) throw new UserError('The phone is on another Wi-Fi point now. Check it and try again.');
+    await store.nameWifiPoint(d.loc_bssid, name);
+    await store.logEvent({ action: 'location', device: d, actor: req.actor, detail: name ? `named its Wi-Fi point \u201c${name}\u201d` : 'removed the name of its Wi-Fi point' });
     res.json({ device: publicDevice(await store.getDevice(d.id), opts()) });
   });
 

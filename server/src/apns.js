@@ -4,6 +4,22 @@ import crypto from 'node:crypto';
 
 const b64url = (x) => Buffer.from(x).toString('base64url');
 
+/** What Apple gets for a message, without the address and key. */
+export function pushRequest({ title, body, category = 'CHECK_IN', sound = 'default', urgent, wake, collapseId, expires, data }) {
+  const aps = title ? { alert: { title, body }, sound, category } : {};
+  if (title && urgent) aps['interruption-level'] = 'time-sensitive';
+  if (wake || !title) aps['content-available'] = 1;
+  return {
+    payload: { ...data, aps },
+    headers: {
+      'apns-push-type': title ? 'alert' : 'background',
+      'apns-priority': title ? '10' : '5', // Apple refuses 10 for a push that shows nothing
+      ...(collapseId ? { 'apns-collapse-id': collapseId } : {}),
+      ...(expires !== undefined ? { 'apns-expiration': String(expires) } : {}),
+    },
+  };
+}
+
 export function createApns({ keyP8, keyId, teamId, bundleId }) {
   if (!keyP8 || !keyId || !teamId || !bundleId) return null;
   const key = crypto.createPrivateKey(keyP8);
@@ -21,10 +37,14 @@ export function createApns({ keyP8, keyId, teamId, bundleId }) {
     return jwt;
   }
 
-  /** Sends an alert to one device. `env` is 'sandbox' (Xcode debug builds) or 'production' (TestFlight / ad hoc). */
-  function send(deviceToken, env, { title, body }) {
+  /**
+   * Sends to one device. `env` is 'sandbox' (Xcode debug builds) or 'production' (TestFlight / ad hoc).
+   * Without a title nothing is shown: it only wakes the app. `wake` also does that for an alert.
+   * `urgent` gets through Focus. `expires` (seconds since 1970): how long Apple keeps it for a phone that's offline.
+   */
+  function send(deviceToken, env, message) {
     const host = env === 'sandbox' ? 'https://api.sandbox.push.apple.com' : 'https://api.push.apple.com';
-    const payload = JSON.stringify({ aps: { alert: { title, body }, sound: 'default', category: 'CHECK_IN' } });
+    const { headers, payload } = pushRequest(message);
     return new Promise((resolve, reject) => {
       const client = http2.connect(host);
       client.on('error', reject);
@@ -33,8 +53,7 @@ export function createApns({ keyP8, keyId, teamId, bundleId }) {
         ':path': `/3/device/${deviceToken}`,
         authorization: `bearer ${authToken()}`,
         'apns-topic': bundleId,
-        'apns-push-type': 'alert',
-        'apns-priority': '10',
+        ...headers,
         'content-type': 'application/json',
       });
       let status = 0;
@@ -47,7 +66,7 @@ export function createApns({ keyP8, keyId, teamId, bundleId }) {
         status === 200 ? resolve(true) : reject(new Error(`APNs ${status}: ${text}`));
       });
       req.on('error', (e) => { client.close(); reject(e); });
-      req.end(payload);
+      req.end(JSON.stringify(payload));
     });
   }
 
