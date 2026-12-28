@@ -229,7 +229,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                      fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
         Task { @MainActor in
             if userInfo["hush"] != nil { Finder.shared.clearAlert() }
-            Task { await Finder.shared.check() } // finding the place takes a while: don't wait for it
+            await Finder.shared.check()
             completionHandler(.newData)
         }
     }
