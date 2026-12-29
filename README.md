@@ -156,6 +156,13 @@ On each iPhone or iPad (about 3 minutes). The app's status screen lists these st
 6. Optional, **lock after returning:** iOS only allows this through Shortcuts. Make a shortcut named exactly **DeviceTrack Return** with **Lock Screen**. Then turn on **Lock after returning** in the app. If you made this shortcut before, remove **Set Wi-Fi** (Off) from it and turn off **My shortcut also turns Wi-Fi off** in the app: without Wi-Fi the phone can't be found.
 7. **Find a lost iPhone:** tap **Allow location** in the app's setup steps, choose **Allow While Using App**, tap it again and choose **Change to Always Allow**. Keep **Precise Location** on.
 
+### 5. Lock iPhones and iPads until check-in (optional)
+
+An app alone can't lock an iPhone. On a supervised device it can, so a returned iPhone or iPad stays locked to DeviceTrack until someone checks in. Each device is erased once to set this up.
+
+- **Apple Business (start here):** no certificate and no extra server. Follow [deploy/README-APPLE-BUSINESS.md](deploy/README-APPLE-BUSINESS.md).
+- **Our own MDM:** can also lock from afar, but needs an Apple MDM push certificate and an always-on server. Follow [deploy/README-MDM.md](deploy/README-MDM.md).
+
 ## Limits worth knowing
 
 - **iOS can't show anything on unlock.** Apple doesn't allow it. The widget, automations and pushes cover most cases, and `/device take` covers the rest.

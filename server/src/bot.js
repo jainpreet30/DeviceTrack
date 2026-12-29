@@ -149,6 +149,7 @@ export async function handleCommand(text, userId, ctx) {
       if (!m) return { text: 'Usage: `/device remove #3` (removes the device and its history)' };
       const device = await store.getDevice(Number(m[1]));
       if (!device) return { text: `No device #${m[1]}.` };
+      await service.mdm.removing(device.id);
       await store.deleteDevice(device.id);
       service.changed();
       return { text: `🗑️ Removed ${b(deviceLabel(device))}. If the app is still on the phone it will ask to enroll again.` };

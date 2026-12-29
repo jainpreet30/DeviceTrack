@@ -4,5 +4,9 @@
 }
 
 {$DEVICETRACK_DOMAIN} {
+	# iPhones and iPads talk to our MDM here (only when it is turned on).
+	handle /mdm {
+		reverse_proxy nanomdm:9000
+	}
 	reverse_proxy devicetrack:3000
 }

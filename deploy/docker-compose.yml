@@ -78,6 +78,34 @@ services:
       APNS_KEY_ID: ${APNS_KEY_ID:-}
       APNS_TEAM_ID: ${APNS_TEAM_ID:-}
       APNS_BUNDLE_ID: ${APNS_BUNDLE_ID:-}
+      # Lock iPhones and iPads until check-in: apple-business or own-mdm.
+      IOS_LOCK: ${IOS_LOCK:-}
+      # Our own MDM. Filled in by mdm-setup.sh (see README-MDM.md).
+      MDM_URL: ${MDM_URL:-}
+      MDM_API_KEY: ${MDM_API_KEY:-}
+      MDM_WEBHOOK_KEY: ${MDM_WEBHOOK_KEY:-}
+      MDM_TOPIC: ${MDM_TOPIC:-}
+      MDM_PUBLIC_URL: https://${DEVICETRACK_DOMAIN}
+      MDM_CA_CERT: /mdm-ca/ca.pem
+      MDM_CA_KEY: /mdm-ca/ca.key
+      IOS_BUNDLE_ID: ${IOS_BUNDLE_ID:-}
+    volumes:
+      - ./mdm/ca:/mdm-ca:ro
+
+  # Speaks Apple's MDM protocol. Only started when mdm-setup.sh has set COMPOSE_PROFILES=mdm.
+  # Its API is not reachable from outside: Caddy only passes on /mdm.
+  nanomdm:
+    image: ghcr.io/micromdm/nanomdm:0.9.0
+    profiles: [mdm]
+    restart: unless-stopped
+    environment:
+      NANOMDM_API: ${MDM_API_KEY:-}
+      NANOMDM_CA: /mdm-ca/ca.pem
+      NANOMDM_WEBHOOK_URL: http://devicetrack:3000/mdm-webhook
+      NANOMDM_WEBHOOK_HMAC_KEY: ${MDM_WEBHOOK_KEY:-}
+    volumes:
+      - nanomdm-data:/app/dbkv
+      - ./mdm/ca/ca.pem:/mdm-ca/ca.pem:ro
 
   caddy:
     image: caddy:2-alpine
@@ -103,5 +131,6 @@ volumes:
   mm-plugins:
   mm-client-plugins:
   mm-bleve:
+  nanomdm-data:
   caddy-data:
   caddy-config:

@@ -41,7 +41,7 @@ On **this Windows PC**, in PowerShell:
 cd E:\Documents\Projects\DeviceTrack
 ```
 ```powershell
-tar -czf devicetrack.tgz --exclude=node_modules --exclude=data server deploy
+tar -czf devicetrack.tgz --exclude=node_modules --exclude=data --exclude=deploy/mdm server deploy
 ```
 ```powershell
 scp devicetrack.tgz root@164.92.10.20:/root/

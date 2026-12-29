@@ -62,6 +62,22 @@ alter table devices add column if not exists tracked     boolean not null defaul
 alter table devices add column if not exists return_office text;                          -- office picked on the phone at check-out or return; used until office Wi-Fi is seen
 alter table users   add column if not exists office      text;                            -- office picked at their last check-in; preselected next time
 
+-- Our own MDM (iPhone and iPad). See mdm.js.
+alter table devices add column if not exists mdm_id          text unique;                   -- its id in NanoMDM; null = not managed
+alter table devices add column if not exists mdm_since       timestamptz;
+alter table devices add column if not exists mdm_supervised  boolean;
+alter table devices add column if not exists mdm_setup       text;                          -- 'sent' | 'ok' | 'failed': may the app lock itself?
+alter table devices add column if not exists mdm_setup_at    timestamptz;
+alter table devices add column if not exists mdm_want        boolean not null default false; -- should the server's lock be on?
+alter table devices add column if not exists mdm_sent        boolean;                       -- what was last sent
+alter table devices add column if not exists mdm_command     text;                          -- waiting for the answer to this
+alter table devices add column if not exists mdm_sent_at     timestamptz;
+alter table devices add column if not exists mdm_locked      boolean not null default false; -- the server's lock is on (confirmed)
+alter table devices add column if not exists mdm_self_locked boolean not null default false; -- the app locked itself
+alter table devices add column if not exists mdm_open        boolean not null default false; -- unlocked on the dashboard, until the next check-in
+alter table devices add column if not exists mdm_error       text;
+alter table devices add column if not exists mdm_apple       boolean not null default false; -- lock turned on, managed by Apple Business (apple-business.js)
+
 -- Ring phone, and Wi-Fi after a return (Android). See ring.js.
 alter table devices add column if not exists ring_id     text;
 alter table devices add column if not exists ring_status text;                            -- waiting | ringing | found | timeout | stopped
@@ -95,7 +111,7 @@ create table if not exists wifi_points (
 create table if not exists events (
   id          serial primary key,
   at          timestamptz not null default now(),
-  action      text not null,      -- checkout | return | auto_return | moved | enrolled | added | edited | removed | developer | ring | location
+  action      text not null,      -- checkout | return | auto_return | moved | enrolled | added | edited | removed | developer | mdm | ring | location
   device_id   integer,            -- no foreign key: the log outlives removed devices
   device_name text,
   user_name   text,               -- developer the event is about

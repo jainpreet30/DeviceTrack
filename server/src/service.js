@@ -1,5 +1,6 @@
 // Business rules shared by the phone API, the chat bot and the background rules.
 import { officeForIp, officeName } from './offices.js';
+import { nullMdm } from './mdm.js';
 import { createRing } from './ring.js';
 import { createLocate } from './locate.js';
 import { createIosPush } from './ios-push.js';
@@ -16,7 +17,7 @@ export class UserError extends Error {}
  */
 export const nullNotifier = { log: async () => {}, dm: async () => {}, push: async () => false, changed: async () => {} };
 
-export function createService({ store, notifier = nullNotifier, offices = [], rules = {}, fmt = slackDialect, clock = () => new Date(), pushReady = false, ringEveryMs }) {
+export function createService({ store, notifier = nullNotifier, mdm = nullMdm, offices = [], rules = {}, fmt = slackDialect, clock = () => new Date(), pushReady = false, ringEveryMs }) {
   const r = { autoReturnHours: 2, remindAfterHours: 48, missingDays: 3, pushCooldownMinutes: 60, ...rules };
   const n = { ...nullNotifier, ...notifier };
   const b = fmt.b;
@@ -42,12 +43,16 @@ export function createService({ store, notifier = nullNotifier, offices = [], ru
   }
   const LATE_NOTE = 'saved offline, sent later';
 
+  // Like notifications, the MDM must never hold up or break a check-in. What fails is tried again by the rules.
+  const lock = (p) => { p.catch((e) => console.error('[mdm]', e?.message || e)); };
+
   const ring = createRing({ store, clock });
   const locate = createLocate({ store, clock });
   const ios = createIosPush({ store, ring, locate, push: n.push, ready: pushReady, record, clock, everyMs: ringEveryMs });
 
   const service = {
     fmt,
+    mdm,
     ring,
     locate,
     ios,
@@ -65,6 +70,7 @@ export function createService({ store, notifier = nullNotifier, offices = [], ru
         users: await store.listActiveUsers(),
         offices: offices.map((o) => ({ id: o.id, name: o.name })), // picked from at check-in and return
         autoReturnHours: r.autoReturnHours, // the phone returns itself after this long without use
+        lockWhenFree: mdm.enabled && mdm.lockWhenFree(d), // iPhone/iPad: lock to DeviceTrack while nobody has it
         ...service.commands(d),
         serverTime: clock(),
       };
@@ -123,6 +129,7 @@ export function createService({ store, notifier = nullNotifier, offices = [], ru
       if (picked) await store.setPickedOffice(deviceId, picked);
       if (office) await store.setUserOffice(userId, office);
       const fresh = await store.getDevice(deviceId);
+      lock(mdm.checkedOut(deviceId));
 
       const from = previous ? ` (from ${previous.name})` : '';
       record({ action: 'checkout', device: fresh, userName: user.name, actor: actor || VIA[via] || via,
@@ -153,6 +160,7 @@ export function createService({ store, notifier = nullNotifier, offices = [], ru
       const ended = await store.endSession(deviceId, reason, now);
       if (office) await store.setPickedOffice(deviceId, office);
       const fresh = await store.getDevice(deviceId);
+      if (!fresh.maintenance) lock(mdm.returned(deviceId, { onPhone: via === 'app' }));
       const where = locationText(fresh, offices);
       const label = b(deviceLabel(fresh));
       let by = null;
@@ -205,6 +213,7 @@ export function createService({ store, notifier = nullNotifier, offices = [], ru
         done.missing.push(id);
       }
       if (done.missing.length) changed();
+      await mdm.reconcile().catch((e) => console.error('[mdm]', e?.message || e));
       return done;
     },
   };

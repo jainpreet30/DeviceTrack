@@ -47,7 +47,8 @@ enum LockShortcut {
     static let checkedIn = "DeviceTrack Check In"
 
     static func afterReturn() {
-        guard DTStore.shared.lockAfterReturn else { return }
+        // Managed: the app locks the device itself, and the server needs Wi-Fi to reach it.
+        guard DTStore.shared.lockAfterReturn, DTStore.shared.state?.lockWhenFree != true else { return }
         DTStore.shared.wifiTurnedOff = DTStore.shared.returnTurnsWifiOff
         Task {
             try? await Task.sleep(nanoseconds: 1_000_000_000) // let the return screen close first

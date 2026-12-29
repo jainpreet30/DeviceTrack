@@ -1,4 +1,6 @@
 FROM node:24-alpine
+# openssl makes each iPhone's certificate for the MDM.
+RUN apk add --no-cache openssl
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci --omit=dev

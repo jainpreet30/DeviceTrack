@@ -53,6 +53,13 @@ function chatPlatform(env) {
   return 'none';
 }
 
+/** How iPhones and iPads are locked until check-in: '' (not), 'apple-business', or 'own-mdm' (whenever MDM_URL is set). */
+function iosLock(env) {
+  const v = (env.IOS_LOCK || '').trim().toLowerCase();
+  if (v && v !== 'apple-business' && v !== 'own-mdm') throw new Error('IOS_LOCK must be apple-business or own-mdm');
+  return v || (env.MDM_URL ? 'own-mdm' : '');
+}
+
 export function loadConfig(env = process.env) {
   const mmBotToken = env.MATTERMOST_BOT_TOKEN || '';
   return {
@@ -94,6 +101,18 @@ export function loadConfig(env = process.env) {
       missingDays: num(env.MISSING_DAYS, 3),
       pushCooldownMinutes: num(env.PUSH_COOLDOWN_MINUTES, 60),
       intervalMinutes: num(env.RULES_INTERVAL_MINUTES, 10),
+    },
+    iosLock: iosLock(env),
+    // Our own MDM for iPhones and iPads (deploy/README-MDM.md). Off unless MDM_URL is set.
+    mdm: {
+      url: env.MDM_URL || '',
+      apiKey: env.MDM_API_KEY || '',
+      webhookKey: env.MDM_WEBHOOK_KEY || '',
+      publicUrl: env.MDM_PUBLIC_URL || '',
+      topic: env.MDM_TOPIC || '',
+      caCert: env.MDM_CA_CERT || '',
+      caKey: env.MDM_CA_KEY || '',
+      bundleId: env.IOS_BUNDLE_ID || env.APNS_BUNDLE_ID || '',
     },
     apns: {
       keyP8: (env.APNS_KEY_P8 || '').replace(/\\n/g, '\n'),

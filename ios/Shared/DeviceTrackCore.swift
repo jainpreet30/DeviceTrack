@@ -92,6 +92,11 @@ struct DTState: Codable {
     let lastHolderId: String?
     /// Not used for this long: the server marks it returned. 0 = never.
     let autoReturnHours: Double?
+    /// Managed by our MDM: keep it locked to DeviceTrack while nobody has it.
+    let lockWhenFree: Bool?
+
+    var shouldLock: Bool { lockWhenFree == true && holder == nil }
+
     /// Everyone except whoever already has the phone, A–Z.
     var otherUsers: [DTUser] {
         users.filter { $0.id != holder?.id }
@@ -148,7 +153,7 @@ struct PendingAction: Codable, Identifiable {
         let place = s.offices?.first { $0.id == office } ?? s.office
         return DTState(device: s.device, holder: holder, office: place, users: users, offices: s.offices,
                        lastHolderId: path == "/return" ? s.holder?.id ?? s.lastHolderId : s.lastHolderId,
-                       autoReturnHours: s.autoReturnHours)
+                       autoReturnHours: s.autoReturnHours, lockWhenFree: s.lockWhenFree)
     }
 }
 
@@ -219,6 +224,12 @@ final class DTStore {
     var wifiTurnedOff: Bool {
         get { d.bool(forKey: "wifiTurnedOff") }
         set { d.set(newValue, forKey: "wifiTurnedOff") }
+    }
+
+    /// The app locked the device to itself, and has to unlock it again (also after a restart).
+    var selfLocked: Bool {
+        get { d.bool(forKey: "selfLocked") }
+        set { d.set(newValue, forKey: "selfLocked") }
     }
 
     var enrolled: Bool { !serverURL.isEmpty && !token.isEmpty }
@@ -374,6 +385,11 @@ enum Api {
         let s = try await perform(PendingAction(path: "/return", office: office))
         DTStore.shared.snoozedUntil = nil // the next person gets asked
         return s
+    }
+
+    static func lockState(locked: Bool) async throws {
+        struct Ok: Decodable { let ok: Bool }
+        let _: Ok = try await call("POST", "/lock-state", body: ["locked": locked])
     }
 
     /// What the dashboard wants from this phone now. See Finder.

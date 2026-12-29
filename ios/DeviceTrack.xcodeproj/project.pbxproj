@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		074C44CD79BE8336E863A136 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 4B8E2E07673E3F1EA9E0CAC4 /* Assets.xcassets */; };
 		A17E5C0D9B3F4E6281D7C0B2 /* AfterUse.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17E5C0D9B3F4E6281D7C0A1 /* AfterUse.swift */; };
+		B28F6D1E0C4A5F7392E8D1C2 /* SelfLock.swift in Sources */ = {isa = PBXBuildFile; fileRef = B28F6D1E0C4A5F7392E8D1C1 /* SelfLock.swift */; };
 		C39A7E2F1D5B608403F9E2D2 /* Finder.swift in Sources */ = {isa = PBXBuildFile; fileRef = C39A7E2F1D5B608403F9E2D1 /* Finder.swift */; };
 		D40B8F302E6C719514A0F3E2 /* ring.wav in Resources */ = {isa = PBXBuildFile; fileRef = D40B8F302E6C719514A0F3E1 /* ring.wav */; };
 		2AFB130F886752B9A07A165E /* Intents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 144536B060C2CA6E19D8EEB2 /* Intents.swift */; };
@@ -46,6 +47,7 @@
 
 /* Begin PBXFileReference section */
 		A17E5C0D9B3F4E6281D7C0A1 /* AfterUse.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AfterUse.swift; sourceTree = "<group>"; };
+		B28F6D1E0C4A5F7392E8D1C1 /* SelfLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelfLock.swift; sourceTree = "<group>"; };
 		C39A7E2F1D5B608403F9E2D1 /* Finder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Finder.swift; sourceTree = "<group>"; };
 		D40B8F302E6C719514A0F3E1 /* ring.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = ring.wav; sourceTree = "<group>"; };
 		0C6ADD6A9C92867E41D4CBCA /* DeviceTrackApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceTrackApp.swift; sourceTree = "<group>"; };
@@ -97,6 +99,7 @@
 				4B8E2E07673E3F1EA9E0CAC4 /* Assets.xcassets */,
 				4E8036CDB9E5D0E47A834992 /* DeviceTrack.entitlements */,
 				A17E5C0D9B3F4E6281D7C0A1 /* AfterUse.swift */,
+				B28F6D1E0C4A5F7392E8D1C1 /* SelfLock.swift */,
 				C39A7E2F1D5B608403F9E2D1 /* Finder.swift */,
 				D40B8F302E6C719514A0F3E1 /* ring.wav */,
 				0C6ADD6A9C92867E41D4CBCA /* DeviceTrackApp.swift */,
@@ -213,6 +216,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A17E5C0D9B3F4E6281D7C0B2 /* AfterUse.swift in Sources */,
+				B28F6D1E0C4A5F7392E8D1C2 /* SelfLock.swift in Sources */,
 				C39A7E2F1D5B608403F9E2D2 /* Finder.swift in Sources */,
 				DE114261E66DAA49D5C7399B /* DeviceTrackApp.swift in Sources */,
 				2CD22BFFDEAFD4C4029E2C50 /* DeviceTrackCore.swift in Sources */,

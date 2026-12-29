@@ -11,7 +11,7 @@ struct ContentView: View {
         .fullScreenCover(isPresented: $model.showCheckIn) {
             CheckInView().environmentObject(model)
         }
-        .task { await model.watch() }
+        .task { await model.watchWhileLocked() }
         // Over everything, also over the check-in screen: a cover can't be shown on top of another one.
         .onChange(of: finder.ringing) { _, id in RingWindow.show(id) }
     }
@@ -162,6 +162,10 @@ struct StatusView: View {
                         }
                     }
                     .padding(.top, 6)
+                    if model.held {
+                        Text(held ? "Unlocking… this can need Wi-Fi or mobile data." : "Locked until someone checks in.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     if model.waitingToSend {
                         Text("Offline · saved, will send when back online")
                             .font(.footnote).foregroundStyle(.orange)
@@ -235,6 +239,7 @@ struct StatusView: View {
                     Text(DTStore.shared.serverURL).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     Spacer()
                     Button("Unenroll", role: .destructive) { confirmUnenroll = true }
+                        .disabled(model.state?.lockWhenFree == true) // managed: remove it on the dashboard instead
                         .buttonStyle(.borderless)
                         // On the button itself: iPad shows this as a popover pointing at it.
                         .confirmationDialog("Remove this \(DT.kind)'s DeviceTrack setup?", isPresented: $confirmUnenroll, titleVisibility: .visible) {
@@ -534,11 +539,18 @@ struct CheckInView: View {
             }
             .buttonStyle(FilledButton())
             .disabled(model.busy || !nameChosen || !officePicked)
-            Button("Just looking · 5 min") { model.snooze() }
-                .foregroundStyle(Look.muted)
-                .font(.subheadline.bold())
-                .padding(.vertical, 14)
-                .disabled(model.busy)
+            if model.held && model.state?.shouldLock == true { // really locked, not just meant to be
+                Text("Check in to unlock this \(DT.kind)")
+                    .foregroundStyle(Look.muted)
+                    .font(.subheadline)
+                    .padding(.vertical, 14)
+            } else {
+                Button("Just looking · 5 min") { model.snooze() }
+                    .foregroundStyle(Look.muted)
+                    .font(.subheadline.bold())
+                    .padding(.vertical, 14)
+                    .disabled(model.busy)
+            }
         }
     }
 

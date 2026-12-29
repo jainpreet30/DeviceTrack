@@ -119,6 +119,13 @@ export function createApiRouter({ store, service, config }) {
     res.json(await service.state(req.device.id));
   });
 
+  /** iPhone/iPad managed by our MDM: did the app manage to lock itself after a return? */
+  router.post('/lock-state', async (req, res) => {
+    if (typeof req.body?.locked !== 'boolean') return res.status(400).json({ error: 'locked must be true or false.' });
+    await service.mdm.phoneLock(req.device.id, req.body.locked);
+    res.json({ ok: true });
+  });
+
   /**
    * Android keeps this open to hear at once when it should ring or say where it is (see ring.js). It sends what it
    * last heard. iPhones and iPads ask it without waiting, when a push woke them or the app is open: ?ring=<id or nothing>&wifiOff=0|1&locate=<id or nothing>&wait=<seconds>

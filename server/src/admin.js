@@ -17,7 +17,7 @@ function safeEqual(a, b) {
 }
 
 /** What the dashboard shows for one device. Never includes tokens, IPs or push tokens. */
-export function publicDevice(d, { offices, missingDays, ring = null, locate = null, ios = null, now = new Date() }) {
+export function publicDevice(d, { offices, missingDays, mdm = null, ring = null, locate = null, ios = null, now = new Date() }) {
   const status = d.maintenance ? 'maintenance' : d.holder_id ? 'checked_out' : 'available';
   return {
     id: d.id,
@@ -39,6 +39,7 @@ export function publicDevice(d, { offices, missingDays, ring = null, locate = nu
     lastUnlock: d.last_unlock_at,
     stale: d.tracked ? isStale(d, missingDays, now) : false,
     createdAt: d.created_at,
+    mdm: mdm?.enabled ? mdm.view(d) : null,
     ring: ring?.view(d) ?? null,
     pushProblem: d.platform === 'ios' && d.tracked ? ios?.problem(d) ?? null : null,
     wifiOff: d.wifi_off,
@@ -49,7 +50,7 @@ export function publicDevice(d, { offices, missingDays, ring = null, locate = nu
 export function createAdminRouter({ store, service, config }) {
   const router = express.Router();
   router.use(express.json({ limit: '32kb' }));
-  const opts = () => ({ offices: config.offices, missingDays: config.rules.missingDays, ring: service.ring, locate: service.locate, ios: service.ios });
+  const opts = () => ({ offices: config.offices, missingDays: config.rules.missingDays, mdm: service.mdm, ring: service.ring, locate: service.locate, ios: service.ios });
 
   router.use((req, res, next) => {
     if (!config.dashboardPassword) {
@@ -81,6 +82,7 @@ export function createAdminRouter({ store, service, config }) {
       events,
       offices: config.offices.map((o) => ({ id: o.id, name: o.name })),
       chat: config.chat,
+      mdm: service.mdm.status(),
       rules: { autoReturnHours: config.rules.autoReturnHours, remindAfterHours: config.rules.remindAfterHours, missingDays: config.rules.missingDays },
       serverTime: now,
     });
@@ -128,6 +130,9 @@ export function createAdminRouter({ store, service, config }) {
       await service.giveBack(before.id, { reason: 'returned', via: 'dashboard', actor: req.actor });
     }
     const device = await store.updateDevice(before.id, patch);
+    if (patch.maintenance !== undefined && patch.maintenance !== before.maintenance) {
+      service.mdm.maintenance(before.id, patch.maintenance).catch((e) => console.error('[mdm]', e.message));
+    }
     if (patch.wifiOff !== undefined && patch.wifiOff !== before.wifi_off) service.ring.poke(before.id);
     const changes = [];
     if (patch.name && patch.name !== before.name) changes.push(`renamed from "${before.name}"`);
@@ -202,11 +207,64 @@ export function createAdminRouter({ store, service, config }) {
 
   router.delete('/devices/:id', async (req, res) => {
     const d = await deviceOr404(req.params.id);
+    await service.mdm.removing(d.id);
     await store.deleteDevice(d.id);
     await store.logEvent({ action: 'removed', device: d, userName: d.holder_name ?? null, actor: req.actor,
       detail: d.holder_id ? `was checked out to ${d.holder_name}` : null });
     service.changed();
     res.json({ ok: true });
+  });
+
+  // ---------- our own MDM ----------
+  const managedOr400 = async (id) => {
+    const d = await deviceOr404(id);
+    if (!service.mdm.enabled) throw new UserError('The MDM is not turned on.');
+    if (!service.mdm.view(d)?.managed) throw new UserError('The lock is not set up for this device yet.');
+    return d;
+  };
+
+  /** Holds the device's private key: only over this password-protected API, and never cached. */
+  router.get('/devices/:id/mdm-profile', async (req, res) => {
+    const d = await deviceOr404(req.params.id);
+    if (!service.mdm.profileFor) throw new UserError('Our own MDM is not turned on.');
+    if (!service.mdm.view(d)) throw new UserError('Install DeviceTrack on this iPhone or iPad and enroll it first.');
+    const profile = await service.mdm.profileFor(d);
+    await store.logEvent({ action: 'mdm', device: d, actor: req.actor, detail: 'setup profile downloaded' });
+    res.set({ 'Content-Type': 'application/x-apple-aspen-config', 'Cache-Control': 'no-store',
+      'Content-Disposition': `attachment; filename="devicetrack-${d.id}.mobileconfig"` }).send(profile);
+  });
+
+  // Managed by Apple Business: one profile to upload there, and a switch per device.
+  router.get('/ios-lock-profile', (req, res) => {
+    if (!service.mdm.permissionProfile) throw new UserError('Apple Business mode is not turned on (IOS_LOCK=apple-business).');
+    res.set({ 'Content-Type': 'application/x-apple-aspen-config', 'Cache-Control': 'no-store',
+      'Content-Disposition': 'attachment; filename="devicetrack-lock-permission.mobileconfig"' }).send(service.mdm.permissionProfile());
+  });
+
+  router.post('/devices/:id/self-lock', async (req, res) => {
+    const d = await deviceOr404(req.params.id);
+    if (!service.mdm.turnOn) throw new UserError('Apple Business mode is not turned on (IOS_LOCK=apple-business).');
+    if (typeof req.body?.on !== 'boolean') throw new UserError('on must be true or false.');
+    if (!service.mdm.view(d)) throw new UserError('Install DeviceTrack on this iPhone or iPad and enroll it first.');
+    await service.mdm.turnOn(d.id, req.body.on);
+    await store.logEvent({ action: 'mdm', device: d, actor: req.actor, detail: req.body.on ? 'lock until check-in turned on' : 'lock until check-in turned off' });
+    res.json({ device: publicDevice(await store.getDevice(d.id), opts()) });
+  });
+
+  router.post('/devices/:id/unlock', async (req, res) => {
+    const d = await managedOr400(req.params.id);
+    await service.mdm.unlock(d.id);
+    await store.logEvent({ action: 'mdm', device: d, actor: req.actor, detail: 'unlocked until the next check-in' });
+    res.json({ device: publicDevice(await store.getDevice(d.id), opts()) });
+  });
+
+  router.post('/devices/:id/lock', async (req, res) => {
+    const d = await managedOr400(req.params.id);
+    if (d.holder_id) throw new UserError(`${d.holder_name} has it. Mark it as returned to lock it.`);
+    if (d.maintenance) throw new UserError('It is in maintenance.');
+    await service.mdm.lock(d.id);
+    await store.logEvent({ action: 'mdm', device: d, actor: req.actor, detail: 'locked until check-in' });
+    res.json({ device: publicDevice(await store.getDevice(d.id), opts()) });
   });
 
   // ---------- developers ----------

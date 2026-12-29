@@ -449,7 +449,15 @@ async function api(path, { method = 'GET', body } = {}) {
   return json;
 }
 
+async function download(path, name) {
+  const res = await fetch('/api/admin' + path, { headers: { 'X-Dashboard-Key': S.key, 'X-Dashboard-User': S.user } });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `Server error (${res.status})`);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(await res.blob()); a.download = name;
+  a.click(); URL.revokeObjectURL(a.href);
+}
 const ios_ = (d) => d.platform === 'ios';
+const apple_ = () => S.data.mdm?.mode === 'apple-business';
 
 // Run an action, show the result, refresh. Buttons are disabled while it runs.
 async function act(btn, fn, okText) {
@@ -616,7 +624,7 @@ function renderDevices() {
   } else {
     $('device-rows').innerHTML = list.map((d) => {
       const loc = whereText(d);
-      const tags = [d.stale && '<span class="tag bad">not seen</span>', !d.tracked && '<span class="tag">no app</span>'].filter(Boolean).join(' ');
+      const tags = [d.stale && '<span class="tag bad">not seen</span>', !d.tracked && '<span class="tag">no app</span>', d.mdm?.locked && '<span class="tag ok">locked</span>', d.mdm?.error && '<span class="tag bad">lock problem</span>'].filter(Boolean).join(' ');
       const batt = d.battery == null ? '<span class="t-muted">\u2014</span>'
         : `<span class="batt ${d.battery <= 15 && !d.charging ? 'low' : ''}">${d.battery}%${d.charging ? ' \u26a1' : ''}</span>`;
       return `<tr class="click" data-id="${d.id}" tabindex="0">
@@ -722,6 +730,29 @@ function renderPanel(full = false) {
       <dt>Added</dt><dd>${esc(when(d.createdAt))}</dd>
     </dl>`;
 
+  const m = d.mdm;
+  const apple = apple_();
+  const mdmState = !m ? '' : !m.managed ? (apple ? 'Off. Turn it on once this device is in Apple Business and has the permission profile.' : 'Not managed')
+    : apple && !m.locked && !m.open ? (d.holder ? 'On. It locks when it is returned in the app.' : 'On. It locks when DeviceTrack is next opened on it.')
+    : m.supervised === false ? 'Joined, but this device is not supervised, so it can\u2019t be locked'
+    : m.locked ? 'Locked until someone checks in' : m.open ? 'Unlocked here until the next check-in'
+    : !m.ready ? 'Joined, finishing setup\u2026' : 'Managed, unlocked';
+  const mdmDays = S.data.mdm?.certExpires ? Math.floor((new Date(S.data.mdm.certExpires) - Date.now()) / 86400000) : null;
+  const mdmHtml = !m ? '' : `<div><h3 class="section-title">Lock until check-in</h3><div class="holder-box">
+      <div>${esc(mdmState)}${m.waiting ? ' <span class="t-muted">\u00b7 waiting for the device to answer</span>' : ''}</div>
+      ${m.error ? `<div class="tag bad" style="white-space:normal">${esc(m.error)}</div>` : ''}
+      ${S.data.mdm.error ? `<div class="tag bad" style="white-space:normal">${esc(S.data.mdm.error)}</div>` : ''}
+      ${mdmDays != null && mdmDays < 45 ? `<div class="tag bad" style="white-space:normal">Apple certificate ${mdmDays < 0 ? 'has expired' : `expires in ${plural(mdmDays, 'day')}`}. Renew it, don\u2019t create a new one.</div>` : ''}
+      <div class="inline">
+        ${m.managed && (m.locked || m.waiting) ? '<button class="btn" type="button" data-act="mdm-unlock">Unlock now</button>' : ''}
+        ${!apple && m.managed && !m.locked && !m.waiting && d.status === 'available' ? '<button class="btn" type="button" data-act="mdm-lock">Lock now</button>' : ''}
+        ${apple && m.managed && !m.locked && !m.open && d.status === 'available' ? '<button class="btn" type="button" data-act="mdm-unlock">Keep it open</button>' : ''}
+        ${apple && m.managed && m.open && d.status === 'available' ? '<button class="btn" type="button" data-act="mdm-lock">Lock again</button>' : ''}
+        ${apple ? `<button class="btn ${m.managed ? 'ghost' : ''}" type="button" data-act="${m.managed ? 'self-off' : 'self-on'}">${m.managed ? 'Turn off' : 'Turn on'}</button>
+        <button class="btn ghost" type="button" data-act="permission">Permission profile</button>`
+          : `<button class="btn ${m.managed ? 'ghost' : ''}" type="button" data-act="mdm-profile">${m.managed ? 'Setup profile again' : 'Download setup profile'}</button>`}
+      </div></div></div>`;
+
   const r = d.ring;
   const ringing = r && (r.status === 'waiting' || r.status === 'ringing');
   const lastWith = history.find((e) => e.action === 'return' || e.action === 'auto_return')?.user_name;
@@ -797,6 +828,7 @@ function renderPanel(full = false) {
   if (full || !editing) {
     $('p-body').innerHTML = `
       <div>${holderHtml}</div>
+      ${mdmHtml}
       ${ringHtml}
       ${locHtml}
       <div><h3 class="section-title">Details</h3>${facts}</div>
@@ -827,6 +859,18 @@ $('p-body').addEventListener('click', async (e) => {
   } else if (act_ === 'wifi-point') {
     const el = $('p-wifi');
     await act(b, () => api(`/devices/${id}/wifi-point`, { method: 'POST', body: { bssid: el.dataset.bssid, name: el.value } }), el.value.trim() ? 'Wi-Fi point named.' : 'Name removed.');
+  } else if (act_ === 'mdm-unlock') {
+    await act(b, () => api(`/devices/${id}/unlock`, { method: 'POST' }), d.mdm?.locked ? `${d.name} is being unlocked.` : `${d.name} stays open until the next check-in.`);
+  } else if (act_ === 'mdm-lock') {
+    await act(b, () => api(`/devices/${id}/lock`, { method: 'POST' }), apple_() ? `${d.name} locks when DeviceTrack is next opened on it.` : `${d.name} is being locked.`);
+  } else if (act_ === 'self-on' || act_ === 'self-off') {
+    const on = act_ === 'self-on';
+    await act(b, () => api(`/devices/${id}/self-lock`, { method: 'POST', body: { on } }), `Lock until check-in is ${on ? 'on' : 'off'} for ${d.name}.`);
+  } else if (act_ === 'permission') {
+    await act(b, () => download('/ios-lock-profile', 'devicetrack-lock-permission.mobileconfig'), 'Downloaded. Upload it in Apple Business.');
+  } else if (act_ === 'mdm-profile') {
+    const ok = await confirmBox(`Setup profile for ${d.name}?`, 'It only works for this device and holds its private key: install it, then delete the file. The device must be supervised first.', 'Download');
+    if (ok) await act(b, () => download(`/devices/${id}/mdm-profile`, `devicetrack-${id}.mobileconfig`), 'Setup profile downloaded.');
   } else if (act_ === 'maint') {
     const ok = await confirmBox('Move to maintenance?', d.holder
       ? `${d.name} will be marked as returned from ${d.holder.name}, and nobody can check it out until it is back in service.`
@@ -954,7 +998,7 @@ $('add-dev-form').addEventListener('submit', async (e) => {
 // ---------- activity view ----------
 const ACTIONS = {
   checkout: ['Checked out', 'ok'], return: ['Returned', ''], auto_return: ['Auto-returned', 'warn'], moved: ['Moved', ''],
-  enrolled: ['Enrolled', ''], added: ['Added', ''], edited: ['Edited', ''], removed: ['Removed', 'bad'], developer: ['Developer', ''], ring: ['Ring', ''], location: ['Location', ''],
+  enrolled: ['Enrolled', ''], added: ['Added', ''], edited: ['Edited', ''], removed: ['Removed', 'bad'], developer: ['Developer', ''], mdm: ['Lock', ''], ring: ['Ring', ''], location: ['Location', ''],
 };
 function eventText(e) {
   const [label] = ACTIONS[e.action] || [e.action];
@@ -970,7 +1014,7 @@ function renderActivity() {
   const q = S.f.aq.trim().toLowerCase();
   const list = S.data.events.filter((e) => {
     if (S.f.action === 'return' && !['return', 'auto_return'].includes(e.action)) return false;
-    if (S.f.action === 'admin' && !['enrolled', 'added', 'edited', 'removed', 'developer', 'ring', 'location'].includes(e.action)) return false;
+    if (S.f.action === 'admin' && !['enrolled', 'added', 'edited', 'removed', 'developer', 'mdm', 'ring', 'location'].includes(e.action)) return false;
     if (S.f.action && !['return', 'admin'].includes(S.f.action) && e.action !== S.f.action) return false;
     return !q || [e.device_name, e.user_name, e.actor, e.detail].some((v) => v && v.toLowerCase().includes(q));
   });

@@ -7,6 +7,8 @@ const DEVICE_SELECT = `
   select d.id, d.name, d.platform, d.model, d.manufacturer, d.os_version, d.office, d.last_office,
          d.last_seen, d.last_ip, d.battery, d.charging, d.last_unlock_at, d.push_token, d.push_env,
          d.last_push_at, d.missing_notified, d.created_at, d.asset_tag, d.notes, d.maintenance, d.tracked,
+         d.mdm_id, d.mdm_since, d.mdm_supervised, d.mdm_setup, d.mdm_setup_at, d.mdm_want, d.mdm_sent, d.mdm_command,
+         d.mdm_sent_at, d.mdm_locked, d.mdm_self_locked, d.mdm_open, d.mdm_error, d.mdm_apple,
          d.ring_id, d.ring_status, d.ring_at, d.ring_ready, d.wifi_off,
          d.loc_ready, d.loc_id, d.loc_status, d.loc_problem, d.loc_tried_at, d.loc_asked_at, d.loc_by, d.loc_lat, d.loc_lng, d.loc_accuracy, d.loc_at,
          d.loc_bssid, d.loc_ssid, d.loc_wifi_at, w.name as loc_point,
@@ -16,6 +18,9 @@ const DEVICE_SELECT = `
     left join sessions s on s.device_id = d.id and s.ended_at is null
     left join users u on u.chat_id = s.user_id
     left join wifi_points w on w.bssid = d.loc_bssid`;
+
+const MDM_FIELDS = new Set(['mdm_supervised', 'mdm_setup', 'mdm_setup_at', 'mdm_want', 'mdm_sent', 'mdm_command', 'mdm_sent_at',
+  'mdm_locked', 'mdm_self_locked', 'mdm_open', 'mdm_error', 'mdm_apple']);
 
 export function createStore(db) {
   const one = async (sql, params) => (await db.query(sql, params))[0] ?? null;
@@ -164,6 +169,22 @@ export function createStore(db) {
     nameWifiPoint: (bssid, name) => (name
       ? db.query('insert into wifi_points (bssid, name) values ($1, $2) on conflict (bssid) do update set name = excluded.name', [bssid, name])
       : db.query('delete from wifi_points where bssid = $1', [bssid])),
+
+    // ---------- MDM ----------
+    deviceByMdm: (mdmId) => one(`${DEVICE_SELECT} where d.mdm_id = $1`, [mdmId]),
+    mdmDevices: () => db.query('select id from devices where mdm_id is not null order by id'),
+    async setMdm(id, fields) {
+      const keys = Object.keys(fields);
+      if (!keys.every((k) => MDM_FIELDS.has(k))) throw new Error(`Unknown MDM field in ${keys}`);
+      await db.query(`update devices set ${keys.map((k, i) => `${k} = $${i + 2}`).join(', ')} where id = $1`, [id, ...keys.map((k) => fields[k])]);
+    },
+    /** Joined (again) or left: start from nothing. The same phone may have been another record before. */
+    async linkMdm(id, mdmId, now) {
+      const clean = `mdm_supervised = null, mdm_setup = null, mdm_setup_at = null, mdm_want = false, mdm_sent = null, mdm_command = null,
+        mdm_sent_at = null, mdm_locked = false, mdm_self_locked = false, mdm_open = false, mdm_error = null`;
+      if (mdmId) await db.query(`update devices set mdm_id = null, mdm_since = null, ${clean} where mdm_id = $1 and id <> $2`, [mdmId, id]);
+      await db.query(`update devices set mdm_id = $2, mdm_since = $3, ${clean} where id = $1`, [id, mdmId, now]);
+    },
 
     // ---------- sessions ----------
     async endSession(deviceId, reason, now = new Date()) {

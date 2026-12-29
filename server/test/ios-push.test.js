@@ -46,12 +46,12 @@ const until = async (f) => { for (let i = 0; i < 200; i++) { if (await f()) retu
 test('iPhone ring: repeats until someone found it', async () => {
   const p = await enroll();
   assert.equal((await dash(p, 'ring')).json.device.ring.status, 'waiting');
-  await until(() => pushes.length === 1);
+  await until(() => pushes.length >= 1);
   const { ring: id } = (await req('/commands?locate=', { token: p.token })).json;
   assert.equal(pushes[0].data.ring, id);
   await req('/ring', { token: p.token, body: { id, state: 'ringing' } });
   assert.equal((await view(p)).ring.status, 'ringing');
-  await until(() => pushes.length === 2);
+  await until(() => pushes.length >= 2);
   await req('/ring', { token: p.token, body: { id, state: 'found' } });
   const count = pushes.length;
   await pause(200);

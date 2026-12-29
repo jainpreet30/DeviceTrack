@@ -55,6 +55,8 @@ final class AppModel: ObservableObject {
     @Published var waitingToSend = !DTStore.shared.queue.isEmpty
     /// Something saved offline was turned down later. Shown until they close it.
     @Published var notice: String?
+    /// The device is held in DeviceTrack: nothing else can be opened.
+    @Published var held = SelfLock.isOn
     /// The app was in the background, or not running.
     var wasAway = true
     private let network = NWPathMonitor()
@@ -70,21 +72,32 @@ final class AppModel: ObservableObject {
             }
         }
         network.start(queue: .main)
+        NotificationCenter.default.addObserver(forName: UIAccessibility.guidedAccessStatusDidChangeNotification,
+                                               object: nil, queue: .main) { _ in
+            Task { @MainActor in AppModel.shared.held = SelfLock.isOn }
+        }
     }
 
-    /// While the app is open, look now and then what the dashboard wants. Also works without push.
-    func watch() async {
+    /// While the app is open, look now and then what the dashboard wants (also works without push), and while
+    /// locked, whether it was unlocked or checked out there.
+    func watchWhileLocked() async {
         while !Task.isCancelled {
             // Often while ringing, to hear "Stop".
             try? await Task.sleep(nanoseconds: Finder.shared.ringing == nil ? 15_000_000_000 : 3_000_000_000)
             guard enrolled, UIApplication.shared.applicationState == .active else { continue }
-            Task { await Finder.shared.check() } // finding the place takes a while: don't wait for it
+            Task { await Finder.shared.check() }
+            guard held, enrolled, !busy, UIApplication.shared.applicationState == .active else { continue }
+            if let s = try? await Api.heartbeat(timeout: 5) {
+                apply(s)
+                if s.holder != nil && showCheckIn && !busy { showCheckIn = false }
+            }
         }
     }
 
     /// Every time the app comes to the front: refresh, and if nobody is checked in, ask who it is.
     func becameActive() async {
         guard enrolled else { return }
+        SelfLock.update() // from what's saved, before asking the server: also right when offline
         await run { try await Api.heartbeat(inUse: true) }
         if state?.holder == nil && !quietAfterReturn { askWho() }
     }
@@ -152,6 +165,7 @@ final class AppModel: ObservableObject {
         waitingToSend = false
         enrolled = false
         showCheckIn = false
+        SelfLock.update()
         WidgetCenter.shared.reloadAllTimelines()
     }
 
@@ -173,6 +187,7 @@ final class AppModel: ObservableObject {
             if !DTStore.shared.enrolled { // removed on the server
                 enrolled = false
                 showCheckIn = false
+                SelfLock.update() // never stay locked to an app that can't check anyone in
             }
         }
     }
@@ -180,6 +195,7 @@ final class AppModel: ObservableObject {
     private func apply(_ s: DTState) {
         state = s
         StillUsing.restart(s)
+        SelfLock.update()
         WidgetCenter.shared.reloadAllTimelines()
     }
 

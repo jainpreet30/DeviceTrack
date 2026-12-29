@@ -4,3 +4,7 @@ server/data/
 .DS_Store
 ios/*.xcodeproj/xcuserdata/
 ios/*.xcodeproj/**/xcuserdata/
+# Private keys of the MDM
+deploy/mdm/
+*.mobileconfig
+*.p12
