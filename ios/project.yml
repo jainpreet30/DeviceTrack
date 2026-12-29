@@ -55,8 +55,6 @@ targets:
       properties:
         aps-environment: development
         com.apple.security.application-groups: [$(APP_GROUP_ID)]
-        com.apple.developer.networking.wifi-info: true                    # which Wi-Fi point it's on
-        com.apple.developer.usernotifications.time-sensitive: true        # ringing gets through Focus
     dependencies:
       - target: DeviceTrackWidget
   DeviceTrackWidget:
