@@ -1,4 +1,4 @@
-// "Ring phone" and "Get location" on the dashboard. A push from the server wakes the app, which then asks the server
+// "Ring phone" and location tracking on the dashboard. A push from the server wakes the app, which then asks the server
 // what to do. It also asks whenever it's opened, so a push that never came is made up for.
 import AudioToolbox
 import AVFoundation
@@ -15,7 +15,9 @@ final class Finder: NSObject, ObservableObject {
 
     /// The ring on the screen now, while the app is open. In the background the notification makes the sound.
     @Published private(set) var ringing: String?
-    /// Set up to answer "Get location" also when the app isn't open?
+    /// The dashboard is tracking where this device is.
+    @Published private(set) var tracked = DTStore.shared.tracking != nil
+    /// Set up to send its location also when the app isn't open?
     @Published private(set) var locationAllowed = false
 
     private let siren = Siren()
@@ -25,19 +27,61 @@ final class Finder: NSObject, ObservableObject {
     private var answered: Set<String> = []
     private var locating = false
     private var best: CLLocation?
+    private var watching = false
+    private var moving = UIBackgroundTaskIdentifier.invalid
+    /// The request last answered, when, and if that worked.
+    private var last: (id: String, at: Date, ok: Bool)?
 
     private override init() {
         super.init()
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyBest
         updateAllowed()
+        follow(DTStore.shared.tracking)
     }
 
     /// Asks the server what it wants. `opened`: someone just opened the app, so they have the phone in their hand.
-    func check(opened: Bool = false) async {
-        guard DTStore.shared.enrolled, let want = try? await Api.commands() else { return }
+    /// `woken`: by a push or because the phone moved, so there's something new to tell.
+    func check(opened: Bool = false, woken: Bool = false) async {
+        guard DTStore.shared.enrolled else { return follow(nil) }
+        guard let want = try? await Api.commands() else { return }
         await handle(ring: want.ring, opened: opened)
-        if let id = want.locate { await locate(id) }
+        follow(want.locate)
+        guard let id = want.locate else { return }
+        // Tracked until someone stops it: now and then is enough, and it spares the battery.
+        let pause: TimeInterval = last?.ok == false ? 60 : woken ? 4 * 60 : 14 * 60
+        if let last, last.id == id, last.at.timeIntervalSinceNow > -pause { return }
+        await locate(id)
+    }
+
+    /// While it's tracked, iOS tells us when the device moved to another place (about 500 m), also when the app isn't
+    /// running. That needs "Always". Nothing runs in between.
+    private func follow(_ id: String?) {
+        if DTStore.shared.tracking != id { DTStore.shared.tracking = id }
+        if tracked != (id != nil) { tracked = id != nil }
+        guard CLLocationManager.significantLocationChangeMonitoringAvailable() else { return }
+        let watch = id != nil && manager.authorizationStatus == .authorizedAlways
+        guard watch != watching else { return } // starting again would report a "move" each time
+        watching = watch
+        if watch { manager.startMonitoringSignificantLocationChanges() } else { manager.stopMonitoringSignificantLocationChanges() }
+    }
+
+    /// It moved. iOS gives the app a moment to say so.
+    private func moved() async {
+        guard !locating else { return }
+        endMove()
+        let id = UIApplication.shared.beginBackgroundTask {
+            MainActor.assumeIsolated { Finder.shared.endMove() }
+        }
+        moving = id
+        Api.tryAgain()
+        await check(woken: true)
+        if moving == id { endMove() }
+    }
+
+    private func endMove() {
+        if moving != .invalid { UIApplication.shared.endBackgroundTask(moving) }
+        moving = .invalid
     }
 
     // MARK: ring
@@ -84,6 +128,7 @@ final class Finder: NSObject, ObservableObject {
         stop()
         // Tried a few times: otherwise the server keeps ringing a phone that's already found.
         for _ in 0..<3 {
+            Api.tryAgain()
             if (try? await Api.ringReport(id: id, state: "found")) != nil { return }
             try? await Task.sleep(nanoseconds: 1_500_000_000)
         }
@@ -164,7 +209,8 @@ final class Finder: NSObject, ObservableObject {
     private func send(_ answer: [String: Any], _ status: String) async {
         var body = answer
         body["status"] = status
-        try? await Api.sendLocation(body) // not sent: the server asks again
+        // Not sent: tried again the next time we look.
+        if (try? await Api.sendLocation(body)) != nil, let id = body["id"] as? String { last = (id, Date(), status == "done") }
     }
 }
 
@@ -175,13 +221,17 @@ extension Finder: CLLocationManagerDelegate {
             for l in locations where l.horizontalAccuracy >= 0 && l.timestamp.timeIntervalSinceNow > -30 {
                 if best.map({ l.horizontalAccuracy <= $0.horizontalAccuracy }) ?? true { best = l }
             }
+            if tracked { await moved() }
         }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}
 
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        Task { @MainActor in updateAllowed() }
+        Task { @MainActor in
+            updateAllowed()
+            follow(DTStore.shared.tracking)
+        }
     }
 }
 

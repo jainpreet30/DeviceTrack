@@ -61,9 +61,11 @@ export function statusLine(d, { fmt, offices, mention = true, missingDays = 3, n
   const head = `${fmt.b(deviceLabel(d))} · ${deviceSpec(d)}`;
   let status;
   const holder = holderOf(d);
-  if (holder) {
+  if (d.lost_at) {
+    status = `🔎 Lost · ${holder ? `last with ${holder.name} · ` : ''}${locationText(d, offices)}`;
+  } else if (holder) {
     const who = mention ? fmt.mention(holder) : fmt.b(holder.name);
-    status = `🔴 ${who} · ${locationText(d, offices)} · since ${fmt.date(d.held_since, now)}`;
+    status = `🔴 ${who} · ${locationText(d, offices)} · since ${fmt.date(d.held_since, now)}${d.project_name ? ` · ${d.project_name}` : ''}`;
   } else {
     status = `🟢 Free · ${locationText(d, offices)}`;
   }

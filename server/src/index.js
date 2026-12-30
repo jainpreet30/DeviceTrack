@@ -84,7 +84,7 @@ const mdm = config.iosLock === 'apple-business'
   ? createAppleBusiness({ store, bundleId: config.mdm.bundleId })
   : createMdm({ store, config: config.mdm, identity: createIdentity });
 if (config.iosLock === 'own-mdm' && !mdm.enabled) console.warn('[mdm] Our own MDM is off: MDM_URL, MDM_API_KEY, MDM_WEBHOOK_KEY or IOS_BUNDLE_ID is missing.');
-const service = createService({ store, notifier, mdm, offices: config.offices, rules: config.rules, fmt, pushReady: !!apns });
+const service = createService({ store, notifier, mdm, offices: config.offices, rules: config.rules, phonesAddProjects: config.phonesAddProjects, fmt, pushReady: !!apns });
 
 async function syncUsers() {
   if (!fetchUsers) return 0;

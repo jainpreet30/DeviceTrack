@@ -18,6 +18,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -42,25 +43,30 @@ class MainActivity : Activity() {
     private lateinit var api: Api
     private lateinit var content: LinearLayout
     private var returning: ReturnScreen? = null
+    private lateinit var projects: ProjectDropdown
+    private var projectField: View? = null
+    /** The last try didn't reach the server, so what's shown is what the phone remembers. */
+    private var unreachable = false
+    private var refreshing = false
     private val checkIn by lazy {
         CheckInOverlay(
             this, activity = this,
-            onPick = { u, office -> checkOutWith { api.checkout(u.id, office) } },
-            onAddName = { name, office -> checkOutWith { api.checkoutNew(name, office) } },
+            onPick = { u, office, project -> checkOutWith { api.checkout(u.id, office, project) } },
+            onAddName = { name, office, project -> checkOutWith { api.checkoutNew(name, office, project) } },
         )
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
-        api = Api(prefs)
+        api = Api(this, prefs)
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(20), dp(16), dp(24))
         }
-        val scroll = ScrollView(this).apply {
+        val frame = FrameLayout(this).apply {
             setBackgroundColor(Ui.BG)
-            addView(content)
+            addView(ScrollView(context).apply { addView(content) })
             // Keep clear of the status / navigation bars on edge-to-edge phones.
             setOnApplyWindowInsetsListener { v, insets ->
                 @Suppress("DEPRECATION")
@@ -72,7 +78,8 @@ class MainActivity : Activity() {
         window.navigationBarColor = Ui.BG
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = Ui.LIGHT_BARS
-        setContentView(scroll)
+        projects = ProjectDropdown(frame, onPick = ::setProject, onToggle = ::render)
+        setContentView(frame)
         if (prefs.enrolled) TrackerService.start(this)
     }
 
@@ -110,7 +117,9 @@ class MainActivity : Activity() {
 
     private fun render() {
         content.removeAllViews()
+        projectField = null
         if (prefs.enrolled) renderStatus() else renderEnroll()
+        projects.bind(prefs.state(), projectField)
     }
 
     // ---------- first-run enrollment ----------
@@ -138,10 +147,20 @@ class MainActivity : Activity() {
                     result.onSuccess {
                         TrackerService.start(this)
                         render()
-                    }.onFailure { status.text = "Couldn't enroll: ${it.message}" }
+                    }.onFailure { status.text = if (it is ApiException) "Couldn't enroll: ${it.message}" else "Can't reach the server. Check the address and the Wi-Fi." }
                 }
             }
         }
+        // Removed on the dashboard: only then can the phone be let go of.
+        if (Protection.isOwner(this)) content.addView(Ui.link(this, "Let this phone be uninstalled", Ui.INK_MUTED).apply {
+            textSize = 13f
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity)
+                    .setMessage("DeviceTrack stops managing this phone and can be uninstalled. Protecting it again needs a USB cable.")
+                    .setPositiveButton("Let go") { _, _ -> Protection.giveUp(this@MainActivity); render() }
+                    .setNegativeButton("Cancel", null).show()
+            }
+        })
     }
 
     // ---------- status + permissions ----------
@@ -150,6 +169,8 @@ class MainActivity : Activity() {
         val s = prefs.state()
         text("DeviceTrack", size = 13f, color = Ui.INK_MUTED, bold = true)
         text(s?.deviceName?.ifEmpty { null } ?: "This phone", size = 24f, bold = true)
+
+        if (unreachable) offlineCard()
 
         // --- who has it ---
         val c = card()
@@ -165,11 +186,37 @@ class MainActivity : Activity() {
             setPadding(dp(10), dp(3), dp(10), dp(3))
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         c.addView(holderRow(s), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) })
+        if (held && s?.hasProjects == true) {
+            // A dropdown field, like the name when checking in: a small label, then the project in bold.
+            val r = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = Ui.shape(this@MainActivity, Ui.WHITE, stroke = if (projects.isOpen) Ui.ACCENT else Ui.INK_LINE)
+                setPadding(dp(16), dp(8), dp(16), dp(8))
+                contentDescription = "Project: ${s.project?.name ?: "none"}. Change"
+                setOnClickListener { projects.toggle() }
+            }
+            c.addView(r, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) })
+            val names = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            r.addView(names, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(8) })
+            text("Project", size = 12f, color = Ui.INK_MUTED, into = names)
+            text(s.project?.name ?: "No project", size = 17f, bold = s.project != null, color = if (s.project != null) Ui.INK else Ui.INK_MUTED, into = names).apply {
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }
+            r.addView(TextView(this).apply {
+                text = if (projects.isOpen) "▴" else "▾"
+                textSize = 18f
+                setTextColor(Ui.INK_MUTED)
+            })
+            projectField = r
+        }
         val waiting = prefs.queue
         content.removeCallbacks(renderLater)
         // Normally it's sent within a moment: only mention it when it isn't.
         if (waiting.any { System.currentTimeMillis() - it.at < SENDING_MS }) content.postDelayed(renderLater, SENDING_MS)
-        else if (waiting.isNotEmpty()) text("Offline · saved, will send when back online", size = 13f, color = Ui.AMBER, into = c, top = 6)
+        else if (waiting.isNotEmpty() && !unreachable) text("Saved on this phone, not sent yet", size = 13f, color = Ui.AMBER, into = c, top = 6)
+        if (s?.locateId != null) text("An admin is tracking this phone's location", size = 13f, color = Ui.INK_MUTED, into = c, top = 6)
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         c.addView(actions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) })
         button(if (held) "Switch user" else "Check out", into = actions, weight = 1f) { pickDeveloper() }
@@ -180,25 +227,31 @@ class MainActivity : Activity() {
         val notifOk = getSystemService(NotificationManager::class.java).areNotificationsEnabled()
         val batteryOk = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
         val lockOk = ScreenLock.allowed(this)
-        val allOk = overlayOk && notifOk && batteryOk && lockOk
+        val dataOff = MobileData.state(this).let { it == "off" || it == "airplane" }
+        val locationOn = Locator.canMeasure(this)
+        val locationOk = Locator.allowed(this)
+        // Only what still needs doing. All done: no card. It's back by itself when something is switched off later.
+        if (overlayOk && notifOk && batteryOk && lockOk && !dataOff && locationOn && locationOk) return footer()
         val setup = card()
-        text("Setup", size = 15f, bold = true, into = setup)
-        if (allOk) {
-            text("✓  All set — the check-in screen shows on unlock", size = 14f, color = Ui.GREEN, into = setup, top = 4)
-        } else {
-            text("Needed so the check-in screen keeps working.", size = 13f, color = Ui.INK_MUTED, into = setup)
-        }
-        if (!allOk) check(setup, "Show over other apps", overlayOk) {
+        text("Finish setup", size = 15f, bold = true, into = setup)
+        text("This goes away once everything is done.", size = 13f, color = Ui.INK_MUTED, into = setup)
+        if (!overlayOk) todo(setup, "Show over other apps") {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         }
-        if (!allOk) check(setup, "Notifications", notifOk) {
+        if (!notifOk) todo(setup, "Notifications") {
             startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
         }
-        if (!allOk) check(setup, "Lock the phone when returned", lockOk) { startActivity(ScreenLock.requestIntent(this)) }
-        if (!allOk) check(setup, "Run in background", batteryOk) {
+        if (!lockOk) todo(setup, "Lock the phone when returned") { startActivity(ScreenLock.requestIntent(this)) }
+        if (!batteryOk) todo(setup, "Battery usage: Unrestricted") {
             startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
         }
-        if (!Locator.allowed(this)) check(setup, "Location all the time, to find a lost phone", false) {
+        if (dataOff) todo(setup, "Mobile data on, to find it away from Wi-Fi") {
+            startActivity(MobileData.settings())
+        }
+        if (!locationOn) todo(setup, "Location switched on, to find a lost phone") {
+            startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+        }
+        if (!locationOk) todo(setup, "Location all the time, to find a lost phone") {
             val fine = android.Manifest.permission.ACCESS_FINE_LOCATION
             val asked = getPreferences(MODE_PRIVATE)
             // Android stops showing its question after a "no", and "only while using the app" is changed in settings.
@@ -210,14 +263,10 @@ class MainActivity : Activity() {
                 requestPermissions(arrayOf(fine, android.Manifest.permission.ACCESS_COARSE_LOCATION), 1)
             }
         }
-        val oem = Build.MANUFACTURER.lowercase()
-        if (listOf("xiaomi", "redmi", "poco", "oppo", "realme", "vivo", "oneplus", "huawei", "honor", "samsung").any { oem.contains(it) }) {
-            setupRow(setup, "Battery usage: Unrestricted", "Open") {
-                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-            }
-        }
+        footer()
+    }
 
-        // --- footer ---
+    private fun footer() {
         val foot = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(4), dp(12), dp(4), 0) }
         content.addView(foot)
         foot.addView(TextView(this).apply {
@@ -227,26 +276,34 @@ class MainActivity : Activity() {
             setSingleLine()
             ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        foot.addView(Ui.link(this, "Unenroll", Ui.ERROR).apply { textSize = 13f }.also { it.setOnClickListener {
-            AlertDialog.Builder(this)
-                .setMessage("Remove this phone's DeviceTrack setup? You can enroll it again later.")
-                .setPositiveButton("Unenroll") { _, _ ->
-                    TrackerService.stop(this)
-                    ScreenLock.release(this)
-                    prefs.clear()
-                    render()
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-        } })
+    }
+
+    /** What's on the screen is what this phone last heard, plus what was done on it since. */
+    private fun offlineCard() {
+        val c = card()
+        c.background = Ui.shape(this, 0xFFFFFBEB.toInt(), radius = 16, stroke = 0xFFFDE68A.toInt())
+        text("Can't reach the server", size = 15f, bold = true, into = c)
+        val since = prefs.confirmedAt
+        val waiting = prefs.queue.size
+        text(listOfNotNull(
+            if (since > 0) "Showing what was saved ${if (DateUtils.isToday(since)) "at" else "on"} ${shortTime(since)}." else null,
+            "You can still check out and return.",
+            if (waiting > 0) "$waiting change${if (waiting == 1) " is" else "s are"} saved here and will be sent by itself." else null,
+        ).joinToString(" "), size = 13f, color = Ui.INK_MUTED, into = c, top = 2)
+        c.addView(Ui.link(this, if (refreshing) "Trying…" else "Try again").apply { setOnClickListener { refresh(); render() } })
     }
 
     private fun refresh() {
+        if (refreshing) return
+        refreshing = true
         thread {
             val r = runCatching { api.state() }
             runOnUiThread {
-                r.onFailure { if (!prefs.enrolled) render() }
-                if (r.isSuccess) render()
+                refreshing = false
+                val was = unreachable
+                unreachable = r.exceptionOrNull() is java.io.IOException
+                if (!prefs.enrolled) TrackerService.start(this, TrackerService.ACTION_REFRESH) // removed on the dashboard: it cleans up
+                if (r.isSuccess || unreachable || was || !prefs.enrolled) render()
                 if (r.isSuccess && checkIn.isShowing) checkIn.show(r.getOrNull()) // newest names
             }
         }
@@ -274,6 +331,19 @@ class MainActivity : Activity() {
         refresh()
     }
 
+    /** The holder uses the phone for something else now. */
+    private fun setProject(p: DtProject?) {
+        api.setProject(p)
+        render()
+        TrackerService.start(this, TrackerService.ACTION_REFRESH)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        @Suppress("DEPRECATION")
+        if (projects.isOpen) projects.close() else super.onBackPressed()
+    }
+
     private fun checkOutWith(call: () -> DtState) {
         thread {
             val r = runCatching(call)
@@ -298,7 +368,12 @@ class MainActivity : Activity() {
     }
 
     /** The service sent (or saved) something while this screen is open. */
-    private val onQueueChange = SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key == Prefs.KEY_QUEUE) render() }
+    private val onQueueChange = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == Prefs.KEY_CONFIRMED && unreachable) { // the service got through
+            unreachable = false
+            render()
+        } else if (key == Prefs.KEY_QUEUE) render()
+    }
 
     override fun onStart() {
         super.onStart()
@@ -423,18 +498,15 @@ class MainActivity : Activity() {
         })
     }
 
-    /** One line of the setup card: a label, then a small action on the right. */
-    private fun setupRow(into: ViewGroup, title: String, action: String?, done: Boolean? = null, onClick: () -> Unit = {}) {
+    /** One line of the setup card: what's missing, then "Allow" on the right. */
+    private fun todo(into: ViewGroup, title: String, onFix: () -> Unit) {
         val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(40) }
         into.addView(r, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
         r.addView(TextView(this).apply {
-            text = when (done) { true -> "✓  $title"; false -> "•  $title"; null -> "•  $title" }
+            text = "•  $title"
             textSize = 14f
-            setTextColor(if (done == true) Ui.INK_MUTED else Ui.INK)
+            setTextColor(Ui.INK)
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        if (action != null) r.addView(Ui.link(this, action).apply { textSize = 13f; setOnClickListener { onClick() } })
+        r.addView(Ui.link(this, "Allow").apply { textSize = 13f; setOnClickListener { onFix() } })
     }
-
-    private fun check(into: ViewGroup, title: String, ok: Boolean, onFix: () -> Unit) =
-        setupRow(into, title, if (ok) null else "Allow", done = ok, onClick = onFix)
 }

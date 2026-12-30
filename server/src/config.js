@@ -69,12 +69,18 @@ export function loadConfig(env = process.env) {
     databaseUrl: env.DATABASE_URL || 'pglite:./data/pglite',
     enrollKey: env.ENROLL_KEY || '',
     offices: parseOffices(env.OFFICES),
+    // May people add a project themselves while checking in?
+    phonesAddProjects: env.PHONES_ADD_PROJECTS !== 'false',
     trustProxy: parseTrustProxy(env.TRUST_PROXY),
     adminUsers: list(env.ADMIN_USERS),
     // Names shown on the phones when no chat platform is connected (local testing).
     developers: parseDevelopers(env.DEVELOPERS),
     // Web dashboard at / ; turned off when empty.
     dashboardPassword: env.DASHBOARD_PASSWORD || '',
+    // The shared password stops working once people have their own accounts. 'true' lets it in again, e.g. when
+    // the only admin forgot theirs.
+    sharedPasswordLogin: env.SHARED_PASSWORD_LOGIN === 'true',
+    sessionHours: num(env.SESSION_HOURS, 12),
     mattermost: {
       url: env.MATTERMOST_URL || '',
       botToken: mmBotToken,
@@ -99,6 +105,8 @@ export function loadConfig(env = process.env) {
       autoReturnHours: num(env.AUTO_RETURN_HOURS, 2),
       remindAfterHours: num(env.REMIND_AFTER_HOURS, 48),
       missingDays: num(env.MISSING_DAYS, 3),
+      wifiOffAfterMinutes: num(env.WIFI_OFF_AFTER_MINUTES, 0),
+      offlineAfterMinutes: num(env.OFFLINE_AFTER_MINUTES, 45),
       pushCooldownMinutes: num(env.PUSH_COOLDOWN_MINUTES, 60),
       intervalMinutes: num(env.RULES_INTERVAL_MINUTES, 10),
     },

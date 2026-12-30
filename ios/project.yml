@@ -12,8 +12,8 @@ settings:
     CODE_SIGN_STYLE: Automatic
     APP_GROUP_ID: group.com.testscenario.devicetrack.ios
     BUNDLE_ID: com.testscenario.devicetrack.ios
-    MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "1.4"
+    CURRENT_PROJECT_VERSION: "2"
 targets:
   DeviceTrack:
     type: application
@@ -32,8 +32,8 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
         NSLocalNetworkUsageDescription: DeviceTrack connects to its server on the office network.
-        NSLocationWhenInUseUsageDescription: Lets your team find this device when someone asks for its location on the DeviceTrack dashboard.
-        NSLocationAlwaysAndWhenInUseUsageDescription: Lets your team find this device when someone asks for its location on the DeviceTrack dashboard, also while the app is closed.
+        NSLocationWhenInUseUsageDescription: Lets your team find this device while an admin tracks its location on the DeviceTrack dashboard.
+        NSLocationAlwaysAndWhenInUseUsageDescription: Lets your team find this device while an admin tracks its location on the DeviceTrack dashboard, also while the app is closed.
         UILaunchScreen: {}
         UIUserInterfaceStyle: Light                 # one light theme on every screen
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
@@ -43,7 +43,7 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         DTAppGroup: $(APP_GROUP_ID)
-        UIBackgroundModes: [fetch, remote-notification, location] # location: only for a moment, when the dashboard asks
+        UIBackgroundModes: [fetch, remote-notification, location] # location: only for a moment at a time, while the dashboard tracks it
         BGTaskSchedulerPermittedIdentifiers: [com.devicetrack.refresh]
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

@@ -14,8 +14,8 @@ android {
         // Fine for an app that's installed directly; the Play Store would refuse it.
         //noinspection ExpiredTargetSdkVersion,OldTargetApi
         targetSdk = 28
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 6
+        versionName = "1.5"
     }
 
     buildTypes {

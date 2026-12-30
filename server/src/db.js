@@ -85,15 +85,18 @@ alter table devices add column if not exists ring_at     timestamptz;
 alter table devices add column if not exists ring_ready  boolean not null default false; -- its app version can ring
 alter table devices add column if not exists wifi_off    boolean not null default false; -- the phone turns Wi-Fi off after a return
 
--- Get location (Android): the last request, and the last place the phone sent. See locate.js.
+-- Location tracking: the session, and the last place the phone sent. See locate.js.
 alter table devices add column if not exists loc_ready    boolean not null default false; -- its app version can do it
 alter table devices add column if not exists loc_id       text;
-alter table devices add column if not exists loc_status   text;        -- waiting | done
-alter table devices add column if not exists loc_problem  text;        -- while waiting, what stopped the last try: off | denied | failed
+alter table devices add column if not exists loc_status   text;        -- waiting | active | done | failed
+alter table devices add column if not exists loc_problem  text;        -- what stopped the last try: off | denied | failed
 alter table devices add column if not exists loc_tried_at timestamptz;
-update devices set loc_status = null where loc_status in ('off', 'denied', 'failed'); -- from before requests stayed open
+update devices set loc_status = null where loc_status in ('off', 'denied'); -- from before requests stayed open
 alter table devices add column if not exists loc_asked_at timestamptz;
 alter table devices add column if not exists loc_by       text;
+alter table devices add column if not exists loc_started_at timestamptz; -- the phone's first answer in this session
+alter table devices add column if not exists loc_ended_at   timestamptz;
+alter table devices add column if not exists loc_noted      text;        -- problems the admins were told about in this session
 alter table devices add column if not exists loc_lat      double precision;
 alter table devices add column if not exists loc_lng      double precision;
 alter table devices add column if not exists loc_accuracy double precision; -- metres
@@ -107,11 +110,73 @@ create table if not exists wifi_points (
   name  text not null
 );
 
+-- Projects: what a phone is used for. Optional at check-in; the last one is remembered per developer.
+create table if not exists projects (
+  id         serial primary key,
+  name       text not null,
+  archived   boolean not null default false, -- no longer offered; its history stays
+  created_at timestamptz not null default now()
+);
+create unique index if not exists projects_name on projects(lower(name));
+create table if not exists project_members (
+  project_id integer not null references projects(id) on delete cascade,
+  user_id    text not null references users(chat_id) on delete cascade,
+  primary key (project_id, user_id)
+);
+alter table users    add column if not exists project_id integer references projects(id); -- last one they picked
+alter table sessions add column if not exists project_id integer references projects(id);
+alter table sessions add column if not exists via        text;                            -- app | dashboard | chat | handover
+
+-- What each phone says about itself with every request (see info.js), and being offline or lost.
+alter table devices add column if not exists app_version   text;
+alter table devices add column if not exists sync_pending  integer not null default 0; -- check-ins and returns it still has to send
+alter table devices add column if not exists synced_at     timestamptz;                -- last one received
+alter table devices add column if not exists protection    text;                       -- owner | admin | none: can the app be uninstalled?
+alter table devices add column if not exists wifi_state    text;                       -- connected | on | off | not_connected
+alter table devices add column if not exists mobile_state  text;                       -- mobile data: on | off | airplane | no_sim
+alter table devices add column if not exists wifi_at       timestamptz;
+alter table devices add column if not exists offline_noted boolean not null default false;
+alter table devices add column if not exists lost_at       timestamptz;                -- marked lost on the dashboard
+
+-- Wi-Fi on/off from the dashboard (Android). See wifi.js.
+alter table devices add column if not exists wifi_ready      boolean not null default false;
+alter table devices add column if not exists wifi_cmd_id     text;
+alter table devices add column if not exists wifi_cmd_on     boolean;
+alter table devices add column if not exists wifi_cmd_status text;                     -- waiting | accepted | done | failed
+alter table devices add column if not exists wifi_cmd_at     timestamptz;
+
+-- Check-ins and returns already received, so one that is sent twice counts once.
+create table if not exists phone_actions (
+  device_id integer not null references devices(id) on delete cascade,
+  action_id text not null,
+  at        timestamptz not null default now(),
+  primary key (device_id, action_id)
+);
+
+-- People who sign in to the dashboard. See auth.js.
+create table if not exists dashboard_accounts (
+  id            serial primary key,
+  username      text not null,
+  name          text not null,
+  password_hash text not null,
+  role          text not null,               -- admin | developer
+  active        boolean not null default true,
+  created_at    timestamptz not null default now()
+);
+create unique index if not exists dashboard_accounts_username on dashboard_accounts(lower(username));
+create table if not exists dashboard_sessions (
+  token_hash text primary key,
+  account_id integer references dashboard_accounts(id) on delete cascade, -- null: signed in with the shared password
+  name       text not null,
+  expires_at timestamptz not null
+);
+
 -- Everything that happened, for the dashboard's activity log.
 create table if not exists events (
   id          serial primary key,
   at          timestamptz not null default now(),
   action      text not null,      -- checkout | return | auto_return | moved | enrolled | added | edited | removed | developer | mdm | ring | location
+                                  -- | project | wifi | lost | offline | conflict | account
   device_id   integer,            -- no foreign key: the log outlives removed devices
   device_name text,
   user_name   text,               -- developer the event is about

@@ -61,7 +61,7 @@ export async function handleCommand(text, userId, ctx) {
         const office = offices.find((o) => o.id.toLowerCase() === f || o.name.toLowerCase() === f || `office ${o.id}`.toLowerCase() === f);
         devices = devices.filter((d) => {
           if (f === 'android' || f === 'ios') return d.platform === f;
-          if (f === 'free' || f === 'available') return !d.holder_id;
+          if (f === 'free' || f === 'available') return !d.holder_id && !d.lost_at && !d.maintenance;
           if (f === 'taken' || f === 'busy') return !!d.holder_id;
           if (office) return d.office === office.id || (!d.office && d.last_office === office.id);
           return `${d.name} ${d.model ?? ''}`.toLowerCase().includes(f);
@@ -144,13 +144,15 @@ export async function handleCommand(text, userId, ctx) {
 
     case 'remove':
     case 'delete': {
-      if (ctx.adminUsers?.length && !ctx.adminUsers.includes(userId)) return { text: 'Only DeviceTrack admins can remove devices.' };
+      if (!ctx.adminUsers?.includes(userId)) return { text: 'Only DeviceTrack admins can remove devices, on the dashboard (or here, if they are in ADMIN_USERS).' };
       const m = arg.match(/^#?(\d+)$/);
       if (!m) return { text: 'Usage: `/device remove #3` (removes the device and its history)' };
       const device = await store.getDevice(Number(m[1]));
       if (!device) return { text: `No device #${m[1]}.` };
       await service.mdm.removing(device.id);
+      await store.logEvent({ action: 'removed', device, userName: device.holder_name ?? null, actor: `chat: ${(await ctx.resolveUser(userId))?.name ?? userId}`, detail: deviceLabel(device) });
       await store.deleteDevice(device.id);
+      service.ring.poke(device.id);
       service.changed();
       return { text: `🗑️ Removed ${b(deviceLabel(device))}. If the app is still on the phone it will ask to enroll again.` };
     }

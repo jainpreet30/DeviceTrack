@@ -119,3 +119,18 @@ test('Wi-Fi after a return: stays on unless switched, and the phone hears about 
   assert.equal((await ring(ios)).status, 400);
   assert.equal((await req(`/admin/devices/${ios.id}`, { method: 'PATCH', body: { wifiOff: true } })).status, 400);
 });
+
+test('returned or given away on the dashboard: the phone hears at once', async () => {
+  const p = await enroll();
+  await createStore(db).seedManualUsers([{ id: 'dev-h', name: 'Hana' }]);
+  const says = (holder) => listen(p, `wifiOff=0&holder=${holder}`);
+  const free = says('');
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal((await req(`/admin/devices/${p.id}/checkout`, { method: 'POST', body: { userId: 'dev-h' } })).status, 200);
+  assert.equal((await free).json.holder, 'dev-h');
+  const held = says('dev-h');
+  await new Promise((r) => setTimeout(r, 100));
+  await req(`/admin/devices/${p.id}/return`, { method: 'POST' });
+  assert.equal((await held).json.holder, '');
+  assert.equal('holder' in (await listen(p, 'wifiOff=1')).json, false, 'older apps are not told');
+});

@@ -31,6 +31,7 @@ import kotlin.concurrent.thread
  *  - on every unlock, if nobody is checked in, shows the "Who's using this phone?" screen
  *  - every 15 minutes, also asleep, reports battery/charging so the server knows where the phone is
  *  - listens to the server, and rings when someone is looking for the phone
+ *  - while the dashboard tracks the phone, sends where it is about every 15 minutes and keeps Wi-Fi on
  *  - when the network comes back, sends check-outs and returns made while offline
  *  - when nobody has used the phone for 2 hours, returns it
  *  - the notification shows who has the phone, with a "Return device" button
@@ -43,6 +44,7 @@ class TrackerService : Service() {
         const val ACTION_CHECK_IN = "com.devicetrack.CHECK_IN"
         const val ACTION_IDLE = "com.devicetrack.IDLE"
         const val ACTION_FOUND = "com.devicetrack.FOUND"
+        const val ACTION_WIFI_OFF = "com.devicetrack.WIFI_OFF"
         private const val ACTION_WAKE = "com.devicetrack.WAKE"
         /** Is the alarm sounding? */
         var ringing = false
@@ -57,7 +59,6 @@ class TrackerService : Service() {
         private const val CH_STATUS = "status"
         private const val CH_PROMPT = "prompt"
         private const val HEARTBEAT_MS = 15 * 60 * 1000L
-        private const val SNOOZE_MS = 5 * 60 * 1000L
         /** Still in use this long after a return (it couldn't be locked)? Then ask who has it. */
         private const val RETURN_GRACE_MS = 15 * 1000L
         private const val UNLOCK_LOOK_MS = 300L
@@ -100,13 +101,9 @@ class TrackerService : Service() {
     /** Unlocked with the screen on since the last SCREEN_OFF. */
     private var inHand = false
 
-    private val afterSnooze = Runnable {
-        if (isInUse() && !isHeld(prefs.state()) && !snoozed() && !quietUntilUnlock) showCheckIn(prefs.state())
-    }
-
     private val afterReturn = Runnable {
         quietUntilUnlock = false
-        if (prefs.enrolled && isInUse() && !isHeld(prefs.state()) && !snoozed()) showCheckIn(prefs.state())
+        if (prefs.enrolled && isInUse() && !isHeld(prefs.state())) showCheckIn(prefs.state())
     }
 
     /** Some phones don't tell us about the unlock: after the screen comes on, look for ourselves. */
@@ -145,14 +142,20 @@ class TrackerService : Service() {
                 if (peeking || prefs.queue.isNotEmpty()) sendHeartbeat()
             }, 2000) // give Wi-Fi a moment to settle
         }
+
+        /** Someone turned Wi-Fi off while the phone is tracked: on again, not only at the next 15-minute look. */
+        override fun onLost(network: Network) {
+            main.postDelayed({ if (prefs.enrolled && prefs.state()?.locateId != null) WifiSwitch.follow(this@TrackerService) }, 3000)
+        }
     }
 
     override fun onCreate() {
         super.onCreate()
         prefs = Prefs(this)
-        api = Api(prefs)
+        api = Api(this, prefs)
+        Protection.apply(this)
         lastHolder = prefs.state()?.holderId
-        overlay = CheckInOverlay(this, onPick = ::checkout, onAddName = ::addAndCheckout, onSnooze = ::snooze)
+        overlay = CheckInOverlay(this, onPick = ::checkout, onAddName = ::addAndCheckout)
         ringer = Ringer(this, ::rangOut)
         locator = Locator(this, ::located)
         locator.switchBack() // if we were stopped halfway
@@ -166,10 +169,10 @@ class TrackerService : Service() {
         // filtered out. Safe, because Android lets no ordinary app send these three.
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(unlockReceiver, filter, Context.RECEIVER_EXPORTED)
         else registerReceiver(unlockReceiver, filter)
-        listener = Listener(prefs, api) {
+        listener = Listener(prefs, api, onRemoved = { main.post { removed() } }) {
             // The phone may only be awake for this answer.
             getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DeviceTrack:news").acquire(5_000)
-            main.post { followServer() }
+            main.post { if (prefs.state()?.holderId != lastHolder) heard() else followServer() }
         }
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(networkCallback)
         WifiSwitch.follow(this)
@@ -186,7 +189,7 @@ class TrackerService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         goForeground(prefs.state())
         if (!prefs.enrolled) {
-            stopSelf()
+            removed()
             return START_NOT_STICKY
         }
         when (intent?.action) {
@@ -214,11 +217,9 @@ class TrackerService : Service() {
                     sendHeartbeat()
                 }
             }
+            ACTION_WIFI_OFF -> WifiSwitch.countDown(this)
             ACTION_FOUND -> ringer.end("found")
-            ACTION_CHECK_IN -> {
-                prefs.snoozeUntil = 0
-                showCheckIn(prefs.state())
-            }
+            ACTION_CHECK_IN -> showCheckIn(prefs.state())
         }
         return START_STICKY
     }
@@ -240,8 +241,6 @@ class TrackerService : Service() {
 
     // ---------- events ----------
 
-    private fun snoozed() = System.currentTimeMillis() < prefs.snoozeUntil
-
     private fun isHeld(s: DtState?) = s?.holderId != null
 
     /** Screen on and unlocked: someone is holding the phone right now. */
@@ -250,12 +249,54 @@ class TrackerService : Service() {
 
     // ---------- ring ----------
 
-    /** Does what the server last said: ring or stop, and Wi-Fi after a return. */
+    /** An admin removed this phone on the dashboard: nothing to track any more, and the app may be uninstalled. */
+    private fun removed() {
+        overlay.dismiss()
+        WifiSwitch.checkedIn(this)
+        ScreenLock.release(this)
+        stopSelf()
+    }
+
+    /** The Wi-Fi request being carried out. */
+    private var switching: String? = null
+
+    /** The dashboard wants Wi-Fi on or off. It only says it worked once we say so. */
+    private fun followWifi(s: DtState) {
+        val id = s.wifiId ?: return
+        if (id == prefs.lastWifi || id == switching) return
+        switching = id
+        if (s.wifiOn) WifiSwitch.letGo(this)
+        val awake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DeviceTrack:wifi").apply { acquire(20_000) }
+        thread {
+            runCatching {
+                // Off may cut us off, so say that we heard it first. No answer: it stays on, and we try again later.
+                if (!s.wifiOn) api.sendWifi(id, "accepted")
+                val ok = if (s.wifiOn) WifiSwitch.set(this, true) else WifiSwitch.holdOff(this)
+                android.util.Log.d("DeviceTrack", "wifi ${if (s.wifiOn) "on" else "off"}: $ok")
+                prefs.lastWifi = id
+                prefs.wifiReport = "${if (ok) "done" else "failed"} $id"
+                api.sendWifiReport() // offline: the listener sends it later
+            }
+            main.post {
+                switching = null
+                if (awake.isHeld) awake.release()
+            }
+        }
+    }
+
+    /** Does what the server last said: ring or stop, Wi-Fi, and where it is. */
     private fun followServer() {
         val s = prefs.state() ?: return
         WifiSwitch.follow(this)
-        if (s.locateId != null && s.locateId != prefs.lastLocate && s.locateId != locator.id &&
-            (s.locateId != triedId || SystemClock.elapsedRealtime() >= nextTry)) locator.start(s.locateId)
+        followWifi(s)
+        if (s.locateId == null) {
+            main.removeCallbacks(retry)
+            if (locator.id != null) {
+                locator.stop()
+                if (peeking) main.post(endPeek)
+            }
+        }
+        else if (s.locateId != locator.id && (s.locateId != triedId || SystemClock.elapsedRealtime() >= nextTry)) locator.start(s.locateId)
         when (s.ringId) {
             null -> ringer.end(null)
             prefs.lastRing -> Unit
@@ -270,7 +311,7 @@ class TrackerService : Service() {
         }
     }
 
-    /** The request that didn't work yet, how often, and when to try again. */
+    /** The request we last looked for, how often that didn't work, and when to look again. After a restart: at once. */
     private var triedId: String? = null
     private var tries = 0
     private var nextTry = 0L
@@ -280,16 +321,13 @@ class TrackerService : Service() {
         android.util.Log.d("DeviceTrack", "location: ${answer.getString("status")}") // not the place itself
         prefs.locateReport = answer.toString()
         val id = answer.getString("id")
-        if (answer.getString("status") == "done") prefs.lastLocate = id
-        else {
-            // Again and again until it works or the dashboard cancels. While the phone sleeps, at its next 15-minute look.
-            tries = if (id == triedId) tries + 1 else 1
-            triedId = id
-            val wait = if (tries <= RETRY_SOON) RETRY_MS else HEARTBEAT_MS - 30_000
-            nextTry = SystemClock.elapsedRealtime() + wait
-            main.removeCallbacks(retry)
-            main.postDelayed(retry, wait)
-        }
+        // Again and again until the dashboard stops it. While the phone sleeps, at its next 15-minute look.
+        tries = if (answer.getString("status") == "done") 0 else if (id == triedId) tries + 1 else 1
+        triedId = id
+        val wait = if (tries in 1..RETRY_SOON) RETRY_MS else HEARTBEAT_MS - 30_000
+        nextTry = SystemClock.elapsedRealtime() + wait
+        main.removeCallbacks(retry)
+        main.postDelayed(retry, wait)
         thread { runCatching { api.sendLocation() } } // offline: the listener sends it later
         if (peeking) main.postDelayed(endPeek, 10_000)
     }
@@ -301,7 +339,7 @@ class TrackerService : Service() {
         if (why != null) reportRing(why)
         if (peeking) main.postDelayed(endPeek, 10_000) // time to tell the server
         val s = prefs.state()
-        if (prefs.enrolled && isInUse() && !isHeld(s) && !snoozed() && !quietUntilUnlock) showCheckIn(s)
+        if (prefs.enrolled && isInUse() && !isHeld(s) && !quietUntilUnlock) showCheckIn(s)
     }
 
     private fun reportRing(state: String) {
@@ -340,8 +378,8 @@ class TrackerService : Service() {
         quietUntilUnlock = false
         // Show instantly from the cached state, then confirm with the server.
         val cached = prefs.state()
-        android.util.Log.d("DeviceTrack", "unlock held=${isHeld(cached)} snoozed=${snoozed()}")
-        if (!isHeld(cached) && !snoozed()) showCheckIn(cached)
+        android.util.Log.d("DeviceTrack", "unlock held=${isHeld(cached)}")
+        if (!isHeld(cached)) showCheckIn(cached)
         io.execute {
             val fresh = runCatching { api.unlock(Battery.read(this)) }.getOrNull()
             main.post {
@@ -355,6 +393,7 @@ class TrackerService : Service() {
         main.removeCallbacks(watchUnlock)
         if (inHand) Idle.used(this)
         inHand = false
+        if (isHeld(prefs.state())) overlay.dismiss() // "Switch user", but they put it away
         if (prefs.enrolled) checkIdle(prefs.state())
     }
 
@@ -386,10 +425,9 @@ class TrackerService : Service() {
             val sent = runCatching { api.heartbeat(Battery.read(this), inUse) }
                 .onFailure { android.util.Log.d("DeviceTrack", "not sent, ${prefs.queue.size} waiting: ${it.message}") }.isSuccess
             main.post {
-                if (prefs.enrolled) heard() // offline: what's saved on the phone
+                if (prefs.enrolled) heard() else removed() // offline: what's saved on the phone
                 WifiSwitch.afterSync(this)
                 if (!sent && tellSaved && prefs.queue.isNotEmpty()) toast("Offline · saved, will send when online")
-                if (!prefs.enrolled) refreshNotification(null)
                 if (sent && peeking) main.post(endPeek)
                 if (awake?.isHeld == true) awake.release()
             }
@@ -406,34 +444,29 @@ class TrackerService : Service() {
 
     /**
      * One place that reacts to the server's answer:
-     *  - someone has it: hide the screen and forget any "quick look"
-     *  - it was just returned (from the phone, chat or dashboard): forget the "quick look" so the
-     *    next person is asked at the next unlock. The app locks the phone on a return; if it is still
-     *    in use after a few seconds, ask then, so returning it is never a way around check-in
-     *  - nobody has it and nobody snoozed: ask whoever is using it
+     *  - someone has it: hide the screen, unless they opened it to switch user
+     *  - it was just returned (from the phone, chat or dashboard): the next person is asked at the next
+     *    unlock. The app locks the phone on a return; if it is still in use after a few seconds, ask
+     *    then, so returning it is never a way around check-in
+     *  - nobody has it: ask whoever is using it
      */
     private fun applyState(s: DtState, fromUnlock: Boolean = false) {
         val justReturned = lastHolder != null && s.holderId == null
         android.util.Log.d("DeviceTrack", "state holder=${s.holderId} justReturned=$justReturned fromUnlock=$fromUnlock inUse=${isInUse()} quiet=$quietUntilUnlock showing=${overlay.isShowing}")
+        val sameHolder = lastHolder == s.holderId
         lastHolder = s.holderId
         if (s.holderId != null) {
-            prefs.snoozeUntil = 0
-            main.removeCallbacks(afterSnooze)
-            overlay.dismiss()
+            if (overlay.canLeave && sameHolder) overlay.show(s) else overlay.dismiss()
             getSystemService(NotificationManager::class.java).cancel(PROMPT_ID)
         } else {
-            if (justReturned) {
-                prefs.snoozeUntil = 0
-                main.removeCallbacks(afterSnooze)
-                if (!fromUnlock) {
-                    quietUntilUnlock = true
-                    main.removeCallbacks(afterReturn)
-                    main.postDelayed(afterReturn, RETURN_GRACE_MS)
-                }
+            if (justReturned && !fromUnlock) {
+                quietUntilUnlock = true
+                main.removeCallbacks(afterReturn)
+                main.postDelayed(afterReturn, RETURN_GRACE_MS)
             }
             when {
                 overlay.isShowing -> overlay.show(s)
-                isInUse() && !isHeld(s) && !snoozed() && !quietUntilUnlock -> showCheckIn(s)
+                isInUse() && !quietUntilUnlock -> showCheckIn(s)
             }
         }
         refreshNotification(s)
@@ -472,8 +505,8 @@ class TrackerService : Service() {
         }
     }
 
-    private fun checkout(user: DtUser, office: String?) {
-        checkedIn(api.checkout(user.id, office))
+    private fun checkout(user: DtUser, office: String?, project: DtProject?) {
+        checkedIn(api.checkout(user.id, office, project))
         toast("Checked in: ${user.name}")
     }
 
@@ -486,8 +519,8 @@ class TrackerService : Service() {
     }
 
     /** "My name isn't in the list": the server adds the developer, then checks out to them. */
-    private fun addAndCheckout(name: String, office: String?) {
-        checkedIn(api.checkoutNew(name, office))
+    private fun addAndCheckout(name: String, office: String?, project: DtProject?) {
+        checkedIn(api.checkoutNew(name, office, project))
         toast("Added you and checked in: $name")
     }
 
@@ -496,13 +529,6 @@ class TrackerService : Service() {
         toast("Device returned")
         ScreenLock.closeAndLock(this)
         sendHeartbeat()
-    }
-
-    private fun snooze() {
-        prefs.snoozeUntil = System.currentTimeMillis() + SNOOZE_MS
-        overlay.dismiss()
-        main.removeCallbacks(afterSnooze)
-        main.postDelayed(afterSnooze, SNOOZE_MS + 1000)
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
@@ -558,14 +584,14 @@ class TrackerService : Service() {
             !prefs.enrolled -> b.setContentTitle("DeviceTrack is not set up").setContentText("Open the app to enroll this phone.")
             state?.holderName != null -> {
                 b.setContentTitle("Checked out: ${state.holderName}")
-                    .setContentText(listOfNotNull(state.deviceName.ifEmpty { null }, state.officeName ?: "Away from office").joinToString(" · "))
+                    .setContentText(listOfNotNull(state.deviceName.ifEmpty { null }, state.officeName ?: "Away from office", state.project?.name).joinToString(" · "))
                     // Opens a small "Where are you leaving it?" picker (offices) in the app.
                     .addAction(Notification.Action.Builder(icon, "Return device", returnIntent()).build())
                     .addAction(Notification.Action.Builder(icon, "Switch user", serviceIntent(ACTION_CHECK_IN, 2)).build())
             }
             else -> {
                 b.setContentTitle("Not checked out")
-                    .setContentText("${state?.officeName ?: "Location unknown"} · tap Check in if you're using it")
+                    .setContentText("${state?.officeName ?: "Location unknown"} · tap Check in to use it")
                     .addAction(Notification.Action.Builder(icon, "Check in", serviceIntent(ACTION_CHECK_IN, 2)).build())
             }
         }

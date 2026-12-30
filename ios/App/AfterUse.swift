@@ -51,7 +51,8 @@ enum LockShortcut {
         guard DTStore.shared.lockAfterReturn, DTStore.shared.state?.lockWhenFree != true else { return }
         DTStore.shared.wifiTurnedOff = DTStore.shared.returnTurnsWifiOff
         Task {
-            try? await Task.sleep(nanoseconds: 1_000_000_000) // let the return screen close first
+            // Let the return screen close first, and the return reach the server: Wi-Fi may go off. Offline: not long.
+            for i in 0..<12 where i < 4 || !DTStore.shared.queue.isEmpty { try? await Task.sleep(nanoseconds: 250_000_000) }
             run(returned, comeBack: false)
         }
     }

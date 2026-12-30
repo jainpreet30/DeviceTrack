@@ -3,7 +3,6 @@ import UIKit
 import UserNotifications
 import BackgroundTasks
 import WidgetKit
-import Network
 
 @main
 struct DeviceTrackApp: App {
@@ -51,6 +50,8 @@ final class AppModel: ObservableObject {
     @Published var showCheckIn = false
     @Published var busy = false
     @Published var error: String?
+    /// The last try didn't reach the server: what's shown is what this phone remembers.
+    @Published var unreachable = false
     /// Check-outs or returns made offline, not sent yet.
     @Published var waitingToSend = !DTStore.shared.queue.isEmpty
     /// Something saved offline was turned down later. Shown until they close it.
@@ -59,19 +60,23 @@ final class AppModel: ObservableObject {
     @Published var held = SelfLock.isOn
     /// The app was in the background, or not running.
     var wasAway = true
-    private let network = NWPathMonitor()
+    /// The check-in screen came up by itself, because nobody had the phone.
+    private var askedByItself = false
+    /// Keeps the app running for a moment while it sends something.
+    private var sending = UIBackgroundTaskIdentifier.invalid
     /// Set by a return, so the check-in screen doesn't pop straight back up. Cleared when the app is left.
     var quietAfterReturn = false
 
     private init() {
-        // Back online while the app is open: send what was saved.
-        network.pathUpdateHandler = { path in
-            guard path.status == .satisfied else { return }
+        // The network changed while the app is open: send what was saved, and see what's new.
+        DTNetwork.shared.onChange { online in
+            guard online else { return }
             Task { @MainActor in
-                if AppModel.shared.waitingToSend { await AppModel.shared.refresh() }
+                Api.tryAgain()
+                let model = AppModel.shared
+                if model.waitingToSend || model.unreachable { await model.refresh() }
             }
         }
-        network.start(queue: .main)
         NotificationCenter.default.addObserver(forName: UIAccessibility.guidedAccessStatusDidChangeNotification,
                                                object: nil, queue: .main) { _ in
             Task { @MainActor in AppModel.shared.held = SelfLock.isOn }
@@ -86,6 +91,8 @@ final class AppModel: ObservableObject {
             try? await Task.sleep(nanoseconds: Finder.shared.ringing == nil ? 15_000_000_000 : 3_000_000_000)
             guard enrolled, UIApplication.shared.applicationState == .active else { continue }
             Task { await Finder.shared.check() }
+            // Api keeps the time between tries: 5 seconds at first, a minute at most.
+            if waitingToSend || unreachable { await refresh() }
             guard held, enrolled, !busy, UIApplication.shared.applicationState == .active else { continue }
             if let s = try? await Api.heartbeat(timeout: 5) {
                 apply(s)
@@ -94,50 +101,100 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Every time the app comes to the front: refresh, and if nobody is checked in, ask who it is.
+    /// Every time the app comes to the front: if nobody is checked in, ask who it is. Shown at once from what the phone
+    /// remembers; what the server says follows.
     func becameActive() async {
         guard enrolled else { return }
-        SelfLock.update() // from what's saved, before asking the server: also right when offline
-        await run { try await Api.heartbeat(inUse: true) }
-        if state?.holder == nil && !quietAfterReturn { askWho() }
+        state = DTStore.shared.state // may have changed in a Shortcuts action
+        SelfLock.update()
+        let wasFree = state?.holder == nil
+        if wasFree && !quietAfterReturn && !showCheckIn {
+            askWho()
+            askedByItself = true
+        }
+        Api.tryAgain()
+        await refresh()
+        // Returned on the dashboard in the meantime. (If it was free already, they were asked, and may have gone back.)
+        if !wasFree && state?.holder == nil && !quietAfterReturn { askWho() }
     }
 
     func askWho() {
         guard enrolled, !showCheckIn else { return }
         error = nil
+        askedByItself = false
         showCheckIn = true
     }
 
     /// Only called while the app is open, or for "Still using it": both mean the phone is in use.
     func refresh() async {
-        await run { try await Api.heartbeat(inUse: true) }
+        await sync { try await Api.heartbeat(inUse: true) }
+        // Given to someone on the dashboard in the meantime.
+        if askedByItself && showCheckIn && state?.holder != nil { showCheckIn = false }
     }
 
-    func checkout(_ user: DTUser, office: String?) async {
-        await run { try await Api.checkout(userId: user.id, office: office) }
-        if error == nil { checkedIn() }
+    /// "Try again", or pulled down.
+    func retry() async {
+        busy = true
+        defer { busy = false }
+        Api.tryAgain()
+        await refresh()
     }
 
-    /// "Just looking": close the screen, and keep automations quiet for 5 minutes.
-    func snooze() {
-        DTStore.shared.snoozedUntil = Date(timeIntervalSinceNow: 5 * 60)
-        showCheckIn = false
+    func checkout(_ user: DTUser, office: String?, project: DTProject?) {
+        if save({ try Api.checkout(userId: user.id, office: office, project: project) }) { checkedIn() }
     }
 
-    func addAndCheckout(name: String, office: String?) async {
-        await run { try await Api.checkoutNew(name: name, office: office) }
-        if error == nil { checkedIn() }
+    func addAndCheckout(name: String, office: String?, project: DTProject?) {
+        if save({ try Api.checkoutNew(name: name, office: office, project: project) }) { checkedIn() }
+    }
+
+    func setProject(_ project: DTProject?) {
+        if save({ try Api.setProject(project) }) { send() }
     }
 
     private func checkedIn() {
         showCheckIn = false
+        send()
         LockShortcut.afterCheckIn()
     }
 
-    func giveBack(office: DTOffice? = nil) async {
+    func giveBack(office: DTOffice? = nil) {
         quietAfterReturn = true
-        await run { try await Api.giveBack(office: office?.id) }
-        if error == nil { LockShortcut.afterReturn() }
+        guard save({ try Api.giveBack(office: office?.id) }) else { return }
+        send()
+        LockShortcut.afterReturn()
+    }
+
+    /// Done on the phone, without waiting for the server.
+    private func save(_ op: () throws -> DTState) -> Bool {
+        do {
+            apply(try op())
+            error = nil
+            waitingToSend = true
+            return true
+        } catch {
+            self.error = error.localizedDescription
+            return false
+        }
+    }
+
+    /// Sends it, also when they leave the app or lock the phone right after.
+    private func send() {
+        endSending()
+        let id = UIApplication.shared.beginBackgroundTask {
+            MainActor.assumeIsolated { AppModel.shared.endSending() }
+        }
+        sending = id
+        Api.tryAgain()
+        Task {
+            await refresh()
+            if sending == id { endSending() }
+        }
+    }
+
+    private func endSending() {
+        if sending != .invalid { UIApplication.shared.endBackgroundTask(sending) }
+        sending = .invalid
     }
 
     func enroll(server: String, key: String, name: String) async {
@@ -157,38 +214,37 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func unenroll() {
-        DTStore.shared.clear()
+    /// Someone removed this device on the dashboard. That's the only way to stop tracking it.
+    private func removed() {
+        DTStore.shared.forget()
         StillUsing.cancel()
         state = nil
         notice = nil
-        waitingToSend = false
+        error = nil
+        unreachable = false
         enrolled = false
         showCheckIn = false
-        SelfLock.update()
+        Task { await Finder.shared.check() } // no longer enrolled: stops location tracking
+        SelfLock.update() // never stay locked to an app that can't check anyone in
         WidgetCenter.shared.reloadAllTimelines()
     }
 
-    private func run(_ op: () async throws -> DTState) async {
-        busy = true
-        defer {
-            busy = false
-            waitingToSend = !DTStore.shared.queue.isEmpty
-            if let why = DTStore.shared.refused {
-                DTStore.shared.refused = nil
-                notice = "The server didn't accept a saved check-in. \(why)"
-            }
-        }
+    private func sync(_ op: () async throws -> DTState) async {
         do {
             apply(try await op())
-            error = nil
+            unreachable = false
+        } catch let e as ApiError where e.refusedCode != nil {
+            unreachable = false
+            if !DTStore.shared.enrolled { removed() } else { error = e.message }
         } catch {
-            self.error = error.localizedDescription
-            if !DTStore.shared.enrolled { // removed on the server
-                enrolled = false
-                showCheckIn = false
-                SelfLock.update() // never stay locked to an app that can't check anyone in
-            }
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { return }
+            unreachable = true
+            state = DTStore.shared.state
+        }
+        waitingToSend = !DTStore.shared.queue.isEmpty
+        if let why = DTStore.shared.refused {
+            DTStore.shared.refused = nil
+            notice = "The server didn't accept a change. \(why)"
         }
     }
 
@@ -215,7 +271,9 @@ final class AppModel: ObservableObject {
     nonisolated static func backgroundRefresh() async {
         scheduleBackgroundRefresh()
         guard DTStore.shared.enrolled else { return }
-        if let s = try? await Api.heartbeat(), s.holder == nil { StillUsing.cancel() }
+        Api.tryAgain()
+        _ = try? await Api.heartbeat()
+        if DTStore.shared.state?.holder == nil || !DTStore.shared.enrolled { StillUsing.cancel() }
         await Finder.shared.check()
         WidgetCenter.shared.reloadAllTimelines()
     }
@@ -226,6 +284,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
         StillUsing.register()
+        _ = Finder.shared // iOS may have started the app because the device moved: it has to be listening now
         if DTStore.shared.enrolled { application.registerForRemoteNotifications() }
         return true
     }
@@ -244,8 +303,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
                      fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
         Task { @MainActor in
+            Api.tryAgain() // the server just reached us
             if userInfo["hush"] != nil { Finder.shared.clearAlert() }
-            await Finder.shared.check()
+            await Finder.shared.check(woken: true)
             completionHandler(.newData)
         }
     }

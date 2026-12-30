@@ -1,6 +1,6 @@
 // Ring phone and Get location on iPhone and iPad. iOS doesn't let an app keep a connection open, so Apple's push
 // service wakes it; it then asks what to do (GET /api/commands) like an Android phone does. A push can come late or
-// not at all (Apple decides), so a ring is repeated for two minutes and a location request every 20 minutes.
+// not at all (Apple decides), so a ring is repeated for two minutes, and while a phone is tracked it's asked every 20 minutes.
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const RINGS = 5;                       // the sound is about 24 seconds
@@ -71,7 +71,14 @@ export function createIosPush({ store, ring, locate, push, ready, record, clock 
       await send(d, { wake: true, collapseId: 'locate', expires: inS(24 * 3600), data: { locate: locId } });
     },
 
-    /** Call every few minutes: asks again where the location isn't known yet. */
+    /** Tracking was stopped: the phone may stop watching for moves. If this doesn't arrive it hears so the next time it asks. */
+    async locateEnded(id) {
+      const d = await store.getDevice(id);
+      nudged.delete(id);
+      if (d?.platform === 'ios') await send(d, { wake: true, collapseId: 'locate', expires: inS(24 * 3600), data: { locate: '' } });
+    },
+
+    /** Call every few minutes: asks the ones being tracked again. */
     async nudge() {
       for (const d of await store.listDevices()) {
         const locId = d.platform === 'ios' ? locate.commands(d).locate : null;

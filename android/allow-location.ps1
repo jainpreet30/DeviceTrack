@@ -1,6 +1,7 @@
 # Run once per phone, connected by USB with USB debugging on and DeviceTrack installed.
-# Lets "Get location" on the dashboard work when nobody touched the phone: allows location all the time, and lets the
-# app switch location on for an answer and off again. Undo: the same with -Undo.
+# Lets location tracking on the dashboard work when nobody touched the phone: allows location all the time, and lets the
+# app switch location on for an answer and off again. Also turns mobile data on, so a phone with a SIM can be found away
+# from Wi-Fi: no app may do that itself. Undo: the same with -Undo (mobile data stays as it is).
 param([string]$Serial, [switch]$Undo, [string]$Adb = 'D:\Apps\Android\platform-tools\adb.exe')
 
 $app = 'com.devicetrack'
@@ -20,6 +21,7 @@ foreach ($p in $phones) {
         & $Adb -s $p shell pm $verb $app "android.permission.$perm"
         if ($LASTEXITCODE -ne 0) { $failed = $true; Write-Host "$name ($p): $perm failed. On Xiaomi, also turn on 'USB debugging (Security settings)'." }
     }
+    if (-not $Undo) { & $Adb -s $p shell svc data enable }
     if ($failed) { $anyFailed = $true } else { Write-Host "$name ($p): $(if ($Undo) { 'undone' } else { 'ready' })" }
 }
 exit [int]$anyFailed

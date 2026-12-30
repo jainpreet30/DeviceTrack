@@ -10,6 +10,7 @@ struct UpdateLocationIntent: AppIntent {
     static let openAppWhenRun: Bool = false
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        Api.tryAgain() // it may only be reachable since a moment ago
         let s = try await Api.heartbeat(trigger: "automation", inUse: true)
         StillUsing.restart(s)
         WidgetCenter.shared.reloadAllTimelines()
@@ -22,7 +23,7 @@ struct UpdateLocationIntent: AppIntent {
 struct NeedsCheckInIntent: AppIntent {
     static let title: LocalizedStringResource = "Does this device need check-in?"
     static let description: IntentDescription? = IntentDescription(
-        "True when nobody is checked in. False when someone has this device, or for 5 minutes after “Just looking”.")
+        "True when nobody is checked in. False when someone has this device.")
     static let openAppWhenRun: Bool = false
 
     func perform() async throws -> some IntentResult & ReturnsValue<Bool> {
@@ -33,7 +34,7 @@ struct NeedsCheckInIntent: AppIntent {
 /// Does nobody have this device? Runs each time a chosen app opens, so it must be quick, also offline.
 private func checkInNeeded() async -> Bool {
     let store = DTStore.shared
-    guard store.enrolled, !store.snoozed else { return false }
+    guard store.enrolled else { return false }
     // Something is waiting to be sent: this device knows better than the server.
     if store.queue.isEmpty, let fresh = try? await Api.heartbeat(inUse: true, timeout: 3) { StillUsing.restart(fresh) }
     return store.enrolled && store.state?.holder == nil // the last known answer when offline
@@ -107,7 +108,9 @@ struct ReturnDeviceIntent: AppIntent {
         if office == nil, !(DTStore.shared.state?.offices ?? []).isEmpty {
             throw $office.needsValueError("Where are you leaving it?")
         }
-        let s = try await Api.giveBack(office: office?.id)
+        var s = try Api.giveBack(office: office?.id)
+        Api.tryAgain()
+        if let sent = try? await Api.heartbeat(timeout: 4) { s = sent } // offline: sent when DeviceTrack can
         StillUsing.restart(s)
         WidgetCenter.shared.reloadAllTimelines()
         return .result(dialog: IntentDialog(stringLiteral: s.summary))

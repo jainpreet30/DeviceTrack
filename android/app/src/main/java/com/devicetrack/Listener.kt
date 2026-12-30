@@ -7,9 +7,9 @@ import kotlin.concurrent.thread
 
 /**
  * Keeps one request open to the server, so it can tell the phone something at once (ring, say where it is, or the
- * Wi-Fi setting changed). Costs next to nothing while nothing happens: the phone can sleep, and an answer wakes it.
+ * Wi-Fi setting changed, or Wi-Fi has to go on or off). Costs next to nothing while nothing happens: the phone can sleep, and an answer wakes it.
  */
-class Listener(private val prefs: Prefs, private val api: Api, private val onNews: () -> Unit) {
+class Listener(private val prefs: Prefs, private val api: Api, private val onRemoved: () -> Unit, private val onNews: () -> Unit) {
     private val lock = Object()
     @Volatile private var stopped = false
     @Volatile private var conn: HttpURLConnection? = null
@@ -23,12 +23,14 @@ class Listener(private val prefs: Prefs, private val api: Api, private val onNew
                 since = SystemClock.elapsedRealtime()
                 api.sendRingReport()
                 api.sendLocation()
+                api.sendWifiReport()
                 api.listen { conn = it }
                 pause = FIRST_PAUSE_MS
                 onNews()
                 continue
             } catch (e: Exception) {
                 Log.d("DeviceTrack", "listening: ${e.message}")
+                if (!prefs.enrolled) onRemoved()
             } finally {
                 conn = null
             }

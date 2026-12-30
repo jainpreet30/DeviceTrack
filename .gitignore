@@ -8,3 +8,4 @@ ios/*.xcodeproj/**/xcuserdata/
 deploy/mdm/
 *.mobileconfig
 *.p12
+*.p8

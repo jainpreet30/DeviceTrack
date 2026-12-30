@@ -17,8 +17,8 @@ import android.provider.Settings
 import org.json.JSONObject
 
 /**
- * "Get location" on the dashboard: works out once where the phone is, and which Wi-Fi access point it's on.
- * Never runs unless someone asked. If location is off and the phone was set up for it over USB, it's switched on
+ * Works out once where the phone is, and which Wi-Fi access point it's on. The service does this now and then while
+ * the dashboard tracks the phone, and never otherwise. If location is off and the phone was set up for it over USB, it's switched on
  * for the answer and off again. Main thread only.
  */
 class Locator(private val ctx: Context, private val onDone: (JSONObject) -> Unit) {
@@ -29,6 +29,16 @@ class Locator(private val ctx: Context, private val onDone: (JSONObject) -> Unit
         private const val SWITCH_MS = 1_500L // for Android to start its location services
         private const val FRESH_MS = 10 * 60_000L // Android's own last place counts as an answer this long
         private const val OLD_MS = 24 * 3600_000L // and is worth mentioning this long
+
+        /** Location is on, or we may switch it on ourselves when the phone is tracked (set up over USB). */
+        fun canMeasure(ctx: Context) = isOn(ctx) ||
+            ctx.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
+
+        private fun isOn(ctx: Context): Boolean {
+            val lm = ctx.getSystemService(LocationManager::class.java)
+            return if (Build.VERSION.SDK_INT >= 28) lm.isLocationEnabled
+            else lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) || lm.isProviderEnabled(LocationManager.GPS_PROVIDER)
+        }
 
         /** Also while the app isn't open: that's when it's asked. */
         fun allowed(ctx: Context): Boolean {
@@ -116,8 +126,7 @@ class Locator(private val ctx: Context, private val onDone: (JSONObject) -> Unit
         id = null
     }
 
-    private fun isOn() = if (Build.VERSION.SDK_INT >= 28) lm.isLocationEnabled
-        else lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) || lm.isProviderEnabled(LocationManager.GPS_PROVIDER)
+    private fun isOn() = isOn(ctx)
 
     @SuppressLint("MissingPermission")
     private fun end() {

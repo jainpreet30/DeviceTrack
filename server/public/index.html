@@ -73,8 +73,8 @@
   .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 
   /* stats strip */
-  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 20px; }
-  .stat { padding: 16px 22px; border-left: 1px solid var(--line); }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 20px; }
+  .stat { padding: 16px 18px; border-left: 1px solid var(--line); }
   .stat:first-child { border-left: 0; }
   .stat .k { font-size: 12px; font-weight: 500; color: var(--muted); }
   .stat .v { font-family: var(--mono); font-size: 24px; font-weight: 600; margin-top: 4px; font-variant-numeric: tabular-nums; }
@@ -97,14 +97,13 @@
 
   /* tables */
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
-  .scroll { overflow-x: auto; }
+  .scroll { position: relative; overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; text-align: left; }
   thead th { font-size: 12px; font-weight: 500; color: var(--muted); background: rgba(248,250,252,.8); padding: 10px 14px; border-bottom: 1px solid var(--line); white-space: nowrap; }
   tbody td { padding: 10px 14px; border-top: 1px solid var(--line-soft); vertical-align: middle; font-size: 13px; }
   tbody tr:first-child td { border-top: 0; }
   tbody tr.click { cursor: pointer; }
   tbody tr.click:hover { background: rgba(248,250,252,.9); }
-  .t-id { font-family: var(--mono); font-size: 12px; color: #475569; white-space: nowrap; }
   .t-name { font-weight: 500; white-space: nowrap; }
   .t-name, .holder-box .big { overflow-wrap: anywhere; }
   .clip { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -128,28 +127,66 @@
   .batt { font-family: var(--mono); font-size: 12px; white-space: nowrap; }
   .batt.low { color: var(--bad); }
 
+  .st-lost { color: var(--bad); }
+  .st-offline { color: var(--muted); }
+  #view-devices :is(th, td):first-child { width: 42px; padding-right: 0; }
+  th.sort { cursor: pointer; user-select: none; }
+  th.sort:hover, th.sort:focus-visible { color: var(--text); }
+  .seg button span { color: var(--muted); font-variant-numeric: tabular-nums; margin-left: 2px; }
+  .menu { position: relative; }
+  .menu summary { list-style: none; cursor: pointer; }
+  .menu summary::-webkit-details-marker { display: none; }
+  .menu[open] summary { background: var(--line-soft); }
+  .menu > div { position: absolute; right: 0; top: calc(100% + 4px); z-index: 10; min-width: 190px; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 8px 24px rgba(15,23,42,.12); }
+  .menu > div button { display: block; width: 100%; padding: 8px 10px; border: 0; border-radius: 5px; background: none; text-align: left; font-size: 13px; }
+  .menu > div button:hover, .menu > div button:focus-visible { background: var(--line-soft); }
+  .bulk { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--accent-soft); font-size: 13px; }
+  .bulk select { width: auto; min-width: 160px; }
+  .meter { display: flex; align-items: center; gap: 8px; min-width: 130px; }
+  .meter i { flex: 1; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+  .meter i::before { content: ''; display: block; height: 100%; width: var(--w); background: var(--accent); }
+  .stack { display: grid; gap: 20px; }
+  .card-head { padding: 12px 14px; border-bottom: 1px solid var(--line); font-weight: 600; display: flex; justify-content: space-between; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .card-body { padding: 14px; display: grid; gap: 12px; }
+  .key { font-family: var(--mono); font-size: 15px; padding: 10px 12px; background: var(--line-soft); border-radius: 6px; user-select: all; overflow-wrap: anywhere; }
+  .picks { display: grid; gap: 6px; max-height: 240px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; padding: 10px; font-size: 13px; }
+  .picks label { display: flex; gap: 8px; align-items: center; }
+  dialog.wide { width: min(820px, calc(100vw - 32px)); }
+  nav .count.hot { color: var(--bad); font-weight: 600; }
+
   /* side panel */
   .scrim { position: fixed; inset: 0; background: rgba(15,23,42,.35); z-index: 40; }
   .panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(460px, 100vw); background: var(--panel); z-index: 41; display: flex; flex-direction: column; box-shadow: -12px 0 32px rgba(15,23,42,.12); }
   .panel-head { padding: 18px 22px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
   .panel-head h2 { font-size: 17px; margin: 0; font-weight: 600; }
   .panel-body { padding: 20px 22px; overflow-y: auto; flex: 1; display: grid; gap: 22px; align-content: start; }
-  .panel-foot { padding: 14px 22px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; gap: 10px; }
+  .fold { border-top: 1px solid var(--line); }
+  .fold:last-child { border-bottom: 1px solid var(--line); }
+  .fold > summary { display: flex; align-items: center; gap: 8px; padding: 12px 2px; cursor: pointer; list-style: none; font-size: 13px; font-weight: 600; }
+  .fold > summary::-webkit-details-marker { display: none; }
+  .fold > summary::after { content: ''; width: 6px; height: 6px; margin: 0 4px 0 auto; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+  .fold[open] > summary::after { transform: rotate(225deg); }
+  .fold > summary:hover { color: var(--accent); }
+  .fold > summary:focus-visible, .menu summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 4px; }
+  .fold > div { padding: 2px 2px 18px; }
+  .sub-fold > summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+  .sub-fold[open] > summary { margin-bottom: 8px; }
+  .note { font-size: 12px; color: var(--muted); }
   .x { border: 0; background: none; padding: 4px; border-radius: 4px; color: var(--muted); }
   .x:hover { background: var(--line-soft); color: var(--text); }
   .x svg { width: 18px; height: 18px; display: block; }
-  .section-title { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: 0 0 10px; }
+  .section-title { font-size: 13px; font-weight: 600; margin: 0 0 8px; }
   dl.facts { display: grid; grid-template-columns: 110px 1fr; gap: 7px 12px; margin: 0; font-size: 13px; }
   dl.facts dt { color: var(--muted); }
   dl.facts dd { margin: 0; }
   .holder-box { border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; display: grid; gap: 10px; }
-  .check { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; font-size: 13px; }
-  .check small { display: block; color: var(--muted); font-size: 12px; }
-  .check input { appearance: none; flex: none; width: 34px; height: 20px; margin: 0; border-radius: 99px; background: #94a3b8; position: relative; cursor: pointer; transition: background .15s; }
-  .check input::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; }
-  .check input:checked { background: var(--accent); }
-  .check input:checked::after { transform: translateX(14px); }
-  .check input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .wifi-cell { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .switch { appearance: none; flex: none; width: 34px; height: 20px; margin: 0; border-radius: 99px; background: #94a3b8; position: relative; cursor: pointer; transition: background .15s; }
+  .switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; }
+  .switch:checked { background: var(--accent); }
+  .switch:checked::after { transform: translateX(14px); }
+  .switch:disabled { opacity: .5; cursor: default; }
+  .switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .holder-box .big { font-size: 15px; font-weight: 600; }
   .inline { display: flex; gap: 8px; }
   .inline .input { flex: 1; }
@@ -185,7 +222,13 @@
     .mobile-nav button.active { background: var(--accent-soft); color: var(--accent); }
     header.top, main { padding-left: 16px; padding-right: 16px; }
     .search { width: 100%; }
+    .menu > div { right: auto; left: 0; }
     .stat { border-left: 0; border-top: 1px solid var(--line); }
+    .mobile-nav { flex-direction: row; }
+    .mobile-nav button { width: auto; flex: none; }
+    .filters { min-width: 0; max-width: 100%; }
+    .seg { max-width: 100%; overflow-x: auto; }
+    .seg button { flex: none; }
   }
 </style>
 </head>
@@ -195,6 +238,10 @@
   <symbol id="i-phone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/></symbol>
   <symbol id="i-users" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
   <symbol id="i-history" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5M12 7v5l4 2"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M12 20V4M20 20v-6"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></symbol>
@@ -207,9 +254,9 @@
   <form id="gate-form">
     <h1><svg><use href="#i-logo"/></svg>DeviceTrack</h1>
     <p class="sub" style="margin:0">Dashboard for the shared test phones.</p>
-    <label class="f">Your name <span class="hint">shown in the activity log</span>
-      <input class="input" name="user" autocomplete="name" maxlength="40" required></label>
-    <label class="f">Dashboard password
+    <label class="f"><span id="gate-user">Your name <span class="hint">shown in the activity log</span></span>
+      <input class="input" name="user" autocomplete="username" maxlength="40" required></label>
+    <label class="f"><span id="gate-pass">Dashboard password</span>
       <input class="input" name="key" type="password" autocomplete="current-password" maxlength="200" required></label>
     <div class="err" id="gate-err" role="alert"></div>
     <button class="btn primary" type="submit">Open dashboard</button>
@@ -223,6 +270,7 @@
     <div class="side-foot">
       <div>Signed in as <span class="who" id="who"></span></div>
       <div id="chat-line"></div>
+      <button class="link-btn" id="my-pass" type="button" hidden>Change password</button>
       <button class="link-btn" id="sign-out" type="button">Sign out</button>
     </div>
   </aside>
@@ -242,33 +290,74 @@
         <div><h1 id="title"></h1><p class="sub" id="subtitle"></p></div>
       </div>
 
+      <div class="banner" id="notice" hidden></div>
       <!-- Devices -->
       <section id="view-devices">
-        <div class="stats" id="stats"></div>
         <div class="toolbar">
           <div class="filters">
-            <div class="search"><svg><use href="#i-search"/></svg>
-              <input class="input" id="q" type="search" maxlength="100" placeholder="Search name, model, tag or holder" aria-label="Search devices"></div>
-            <div class="seg" id="f-office" role="group" aria-label="Office"></div>
             <div class="seg" id="f-status" role="group" aria-label="Status"></div>
+            <div class="search"><svg><use href="#i-search"/></svg>
+              <input class="input" id="q" type="search" maxlength="100" placeholder="Search name, model or holder" aria-label="Search devices"></div>
+            <select class="input small" id="f-office" aria-label="Office"></select>
             <select class="input small" id="f-platform" aria-label="Platform">
               <option value="">All OS</option><option value="android">Android</option><option value="ios">iOS</option>
             </select>
+            <select class="input small" id="f-saved" aria-label="Saved filters"></select>
           </div>
-          <button class="btn" id="export" type="button"><svg><use href="#i-download"/></svg>Export CSV</button>
+          <details class="menu" id="more"><summary class="btn">More</summary><div>
+            <button id="suggest" type="button">Suggest a phone</button>
+            <button id="export" type="button">Export CSV</button>
+          </div></details>
         </div>
         <div class="card">
+          <div class="bulk" id="bulk" hidden>
+            <b id="bulk-count"></b>
+            <select class="input small" id="bulk-dev" aria-label="Developer"></select>
+            <select class="input small" id="bulk-project" aria-label="Project"></select>
+            <button class="btn primary" id="bulk-assign" type="button">Assign</button>
+            <button class="btn" id="bulk-return" type="button">Mark returned</button>
+            <button class="btn ghost" id="bulk-clear" type="button">Clear</button>
+          </div>
           <div class="scroll">
             <table>
-              <thead><tr>
-                <th>ID</th><th>Device</th><th>OS</th><th>Location</th><th>Status</th><th>Holder</th><th>Battery</th><th>Last seen</th><th class="t-right"><span class="sr">Action</span></th>
-              </tr></thead>
+              <thead><tr id="device-head"></tr></thead>
               <tbody id="device-rows"></tbody>
             </table>
           </div>
           <div class="foot"><span id="device-count"></span><span>Click a device to assign, return or edit it</span></div>
         </div>
       </section>
+
+      <!-- Alerts -->
+      <section id="view-alerts" hidden>
+        <div class="card"><div class="scroll"><table>
+          <thead><tr><th></th><th>Device</th><th>What</th><th class="t-right"></th></tr></thead><tbody id="alert-rows"></tbody>
+        </table></div></div>
+      </section>
+
+      <!-- Projects -->
+      <section id="view-projects" hidden>
+        <div class="toolbar"><div class="filters"><div class="seg" id="f-projects" role="group" aria-label="Show"></div></div></div>
+        <div class="card"><div class="scroll"><table>
+          <thead><tr><th>Project</th><th>In use now</th><th>People</th><th>Last used</th><th class="t-right"></th></tr></thead><tbody id="project-rows"></tbody>
+        </table></div><div class="foot"><span>Archived projects aren’t offered at check-in. Their history stays.</span></div></div>
+      </section>
+
+      <!-- Reports -->
+      <section id="view-reports" hidden>
+        <div class="toolbar">
+          <div class="filters">
+            <div class="seg" id="r-quick" role="group" aria-label="Period"></div>
+            <label class="sr" for="r-from">From</label><input class="input small" style="width:auto" type="date" id="r-from">
+            <span class="t-muted">to</span><label class="sr" for="r-to">To</label><input class="input small" style="width:auto" type="date" id="r-to">
+          </div>
+          <button class="btn" id="r-export" type="button"><svg><use href="#i-download"/></svg>Export check-outs</button>
+        </div>
+        <div id="report"></div>
+      </section>
+
+      <!-- Settings -->
+      <section id="view-settings" hidden><div class="stack" id="settings"></div></section>
 
       <!-- Developers -->
       <section id="view-developers" hidden>
@@ -321,10 +410,6 @@
     <button class="x" id="p-close" type="button" aria-label="Close"><svg><use href="#i-x"/></svg></button>
   </div>
   <div class="panel-body" id="p-body"></div>
-  <div class="panel-foot">
-    <button class="btn danger" id="p-delete" type="button">Remove device</button>
-    <button class="btn" id="p-done" type="button">Close</button>
-  </div>
 </section>
 
 <!-- Add device -->
@@ -359,6 +444,67 @@
   </form>
 </dialog>
 
+<!-- Project -->
+<dialog id="project-dlg">
+  <form method="dialog" id="project-form">
+    <h2 id="project-title"></h2>
+    <label class="f">Name <span class="hint" id="project-count"></span><input class="input" name="name" maxlength="30" required placeholder="Checkout redesign" aria-describedby="project-count"></label>
+    <div id="project-people"><label class="f">People on it <span class="hint">someone on just one project gets it suggested at check-in</span></label>
+      <div class="picks" id="project-picks" style="margin-top:6px"></div></div>
+    <div class="err" id="project-err" role="alert"></div>
+    <div class="acts"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" value="ok">Save</button></div>
+  </form>
+</dialog>
+
+<!-- Account -->
+<dialog id="account-dlg">
+  <form method="dialog" id="account-form">
+    <h2>Add an account</h2>
+    <p class="sub" style="margin:0" id="account-note"></p>
+    <label class="f">Name <input class="input" name="name" maxlength="40" required autocomplete="off"></label>
+    <div class="row2">
+      <label class="f">Username <input class="input" name="username" maxlength="40" required autocomplete="off" autocapitalize="none"></label>
+      <label class="f">Role <select class="input" name="role"><option value="admin">Admin</option><option value="developer">Developer</option></select></label>
+    </div>
+    <label class="f">Password <span class="hint">at least 8 characters</span><input class="input" name="password" type="password" minlength="8" maxlength="200" required autocomplete="new-password"></label>
+    <div class="err" id="account-err" role="alert"></div>
+    <div class="acts"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" value="ok">Add account</button></div>
+  </form>
+</dialog>
+
+<!-- Password -->
+<dialog id="pass-dlg">
+  <form method="dialog" id="pass-form">
+    <h2 id="pass-title"></h2>
+    <label class="f" id="pass-current">Current password <input class="input" name="current" type="password" maxlength="200" autocomplete="current-password"></label>
+    <label class="f">New password <span class="hint">at least 8 characters</span><input class="input" name="password" type="password" minlength="8" maxlength="200" required autocomplete="new-password"></label>
+    <div class="err" id="pass-err" role="alert"></div>
+    <div class="acts"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" value="ok">Save password</button></div>
+  </form>
+</dialog>
+
+<!-- Suggest -->
+<dialog id="suggest-dlg">
+  <form method="dialog">
+    <h2>Suggest a phone</h2>
+    <div class="row2">
+      <label class="f">Platform <select class="input" id="s-platform"><option value="">Any</option><option value="android">Android</option><option value="ios">iOS</option></select></label>
+      <label class="f">Office <select class="input" id="s-office"></select></label>
+    </div>
+    <div id="s-list" style="display:grid;gap:8px"></div>
+    <div class="acts"><button class="btn" type="button" data-close>Close</button></div>
+  </form>
+</dialog>
+
+<!-- History -->
+<dialog id="history-dlg" class="wide">
+  <form method="dialog">
+    <div style="display:flex;justify-content:space-between;gap:12px;align-items:center"><h2 id="h-title"></h2><button class="btn" type="button" id="h-export">Export CSV</button></div>
+    <div class="card"><div class="scroll" style="max-height:60vh;overflow-y:auto" id="h-body"></div></div>
+    <div class="acts"><button class="btn" type="button" data-close>Close</button></div>
+  </form>
+</dialog>
+
 <!-- Confirm -->
 <dialog id="confirm">
   <form method="dialog">
@@ -374,18 +520,26 @@
 'use strict';
 // ---------- state ----------
 const S = {
-  key: sessionStorage.getItem('dt-key') || localStorage.getItem('dt-key') || '',
+  key: sessionStorage.getItem('dt-key') || '', // a session from /login, or the shared password on a server from before accounts
+  old: false, // that kind of server: it has to be restarted for the new pages
   user: localStorage.getItem('dt-user') || '',
   view: (location.hash || '#devices').slice(1),
   data: null,
   openDevice: null,
-  f: { q: '', office: '', status: '', platform: '', dq: '', active: 'active', aq: '', action: '' },
+  f: { q: '', office: '', status: '', platform: '', dq: '', active: 'active', aq: '', action: '', projects: 'active', period: '30' },
+  sort: { by: 'name', down: false },
+  folds: new Set(), // parts of the device panel that are open
+  picked: new Set(), // devices ticked for assigning or returning together
   online: true,
 };
 const VIEWS = {
   devices: { label: 'Devices', icon: 'i-phone', title: 'Shared test devices', sub: 'Who has each phone, and which office it is in. Updates live.', action: 'Add device' },
+  alerts: { label: 'Alerts', icon: 'i-alert', title: 'Alerts', sub: 'Phones that need a look, most urgent first.', action: null, admin: true, fresh: true },
+  projects: { label: 'Projects', icon: 'i-folder', title: 'Projects', sub: 'What the phones are used for. Picking one at check-in is optional.', action: 'Add project', fresh: true },
   developers: { label: 'Developers', icon: 'i-users', title: 'Developers', sub: 'The names shown on the phones\u2019 \u201cWho\u2019s using this phone?\u201d screen.', action: 'Add developer' },
-  activity: { label: 'Activity', icon: 'i-history', title: 'Activity log', sub: 'Every check-out, return, move and change, newest first.', action: null },
+  reports: { label: 'Reports', icon: 'i-chart', title: 'Reports', sub: 'How much each phone is used, by whom and for what.', action: null, admin: true, fresh: true },
+  activity: { label: 'Activity', icon: 'i-history', title: 'Activity log', sub: 'Every check-out, return, move and change, newest first.', action: null, admin: true },
+  settings: { label: 'Settings', icon: 'i-gear', title: 'Settings', sub: 'Who can sign in here, and the key for adding phones.', action: 'Add account', admin: true, fresh: true },
 };
 if (!VIEWS[S.view]) S.view = 'devices';
 
@@ -394,7 +548,11 @@ const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 const osName = (p) => (p === 'ios' ? 'iOS' : 'Android');
-const STATUS_LABEL = { available: 'Available', checked_out: 'Checked out', maintenance: 'Maintenance' };
+const STATUS_LABEL = { available: 'Available', checked_out: 'In use', maintenance: 'Maintenance', offline: 'Offline', lost: 'Lost' };
+// A free phone that stopped reporting isn't "available": nobody knows where it is or whether it's on.
+const shown = (d) => (d.status === 'available' && d.offline ? 'offline' : d.status);
+const isAdmin = () => S.data?.me.role === 'admin';
+const views = () => Object.entries(VIEWS).filter(([, v]) => (!v.admin || isAdmin()) && (!v.fresh || !S.old));
 
 function ago(iso) {
   if (!iso) return 'never';
@@ -436,25 +594,38 @@ function toast(text, tone = 'ok') {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 3600);
 }
 
+const signedIn = () => (S.old ? { 'X-Dashboard-Key': S.key, 'X-Dashboard-User': S.user } : { Authorization: `Bearer ${S.key}` });
+
 async function api(path, { method = 'GET', body } = {}) {
   const res = await fetch(`/api/admin${path}`, {
     method,
-    headers: { 'X-Dashboard-Key': S.key, 'X-Dashboard-User': S.user, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    headers: { ...signedIn(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   let json = null;
   try { json = await res.json(); } catch { /* not JSON */ }
-  if (res.status === 401) { signOut('Wrong password, or it was changed on the server.'); throw new Error('Signed out'); }
+  if (res.status === 401) { signOut(json?.error || 'Sign in again.'); throw new Error('Signed out'); }
   if (!res.ok) throw new Error(json?.error || `Server error (${res.status})`);
   return json;
 }
 
 async function download(path, name) {
-  const res = await fetch('/api/admin' + path, { headers: { 'X-Dashboard-Key': S.key, 'X-Dashboard-User': S.user } });
+  const res = await fetch('/api/admin' + path, { headers: signedIn() });
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `Server error (${res.status})`);
+  save(await res.blob(), name);
+}
+function save(blob, name) {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(await res.blob()); a.download = name;
+  a.href = URL.createObjectURL(blob); a.download = name;
   a.click(); URL.revokeObjectURL(a.href);
+}
+function saveCsv(rows, name) {
+  const csv = rows.map((r) => r.map((v) => {
+    let s = String(v ?? '');
+    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; // keep spreadsheets from running formulas
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  }).join(',')).join('\r\n');
+  save(new Blob(['\ufeff' + csv], { type: 'text/csv' }), name);
 }
 const ios_ = (d) => d.platform === 'ios';
 const apple_ = () => S.data.mdm?.mode === 'apple-business';
@@ -482,11 +653,18 @@ function showGate(msg = '') {
   const f = $('gate-form');
   f.user.value = S.user;
   (S.user ? f.key : f.user).focus();
+  fetch('/api/admin/login').then(async (res) => {
+    S.old = !res.ok;
+    const own = res.ok && (await res.json()).accounts;
+    $('gate-user').innerHTML = own ? 'Username' : 'Your name <span class="hint">shown in the activity log</span>';
+    $('gate-pass').textContent = own ? 'Password' : 'Dashboard password';
+  }).catch(() => {});
 }
 function signOut(msg) {
-  S.key = ''; S.data = null;
+  S.key = ''; S.data = null; S.picked.clear(); S.report = S.settings = null;
   sessionStorage.removeItem('dt-key'); localStorage.removeItem('dt-key');
   closePanel();
+  for (const d of document.querySelectorAll('dialog[open]')) d.close('cancel');
   showGate(msg);
 }
 $('gate-form').addEventListener('submit', async (e) => {
@@ -495,7 +673,13 @@ $('gate-form').addEventListener('submit', async (e) => {
   S.user = f.user.value.trim(); S.key = f.key.value;
   localStorage.setItem('dt-user', S.user);
   try {
-    const res = await fetch('/api/admin/snapshot', { headers: { 'X-Dashboard-Key': S.key, 'X-Dashboard-User': S.user } });
+    if (!S.old) {
+      const res = await fetch('/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: S.user, password: S.key }) });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) { $('gate-err').textContent = json.error || `Server error (${res.status})`; return; }
+      S.key = json.token;
+    }
+    const res = await fetch('/api/admin/snapshot', { headers: signedIn() });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) { $('gate-err').textContent = json.error || `Server error (${res.status})`; return; }
     sessionStorage.setItem('dt-key', S.key);
@@ -503,13 +687,16 @@ $('gate-form').addEventListener('submit', async (e) => {
     start(json);
   } catch { $('gate-err').textContent = 'Can\u2019t reach the server.'; }
 });
-$('sign-out').addEventListener('click', () => signOut(''));
+$('sign-out').addEventListener('click', async () => {
+  if (!S.old) await api('/logout', { method: 'POST' }).catch(() => {});
+  signOut('');
+});
 
 // ---------- data ----------
 let pollTimer;
 async function refresh() {
   try {
-    const next = await api('/snapshot');
+    const next = tidy(await api('/snapshot'));
     setOnline(true);
     // Re-draw only when something changed (or once a minute, for the "5 min ago" times),
     // so rows don't get replaced under the user's mouse and focus isn't lost.
@@ -526,10 +713,19 @@ function setOnline(on) {
   $('live').classList.toggle('off', !on);
   $('live').querySelector('span').textContent = on ? 'Live' : 'Offline \u2014 retrying';
 }
+// A server from before this page doesn't send everything.
+function tidy(s) {
+  s.me ??= { name: S.user, role: 'admin', shared: true }; s.projects ??= []; s.alerts ??= [];
+  // Before tracking sessions there was one request at a time: waiting or done.
+  for (const { locate: l } of s.devices) if (l && l.on === undefined) Object.assign(l, { on: l.status === 'waiting', repeats: true, status: l.status === 'waiting' ? (l.problem ? 'failed' : 'pending') : l.status === 'done' ? 'completed' : null });
+  return s;
+}
 function start(snapshot) {
-  S.data = snapshot; S.sig = JSON.stringify({ ...snapshot, serverTime: null });
+  S.data = snapshot = tidy(snapshot);
+  if (!views().some(([id]) => id === S.view)) S.view = 'devices';
+   S.sig = JSON.stringify({ ...snapshot, serverTime: null });
   $('gate').hidden = true; $('app').hidden = false;
-  $('who').textContent = S.user;
+  $('who').textContent = snapshot.me.name + (isAdmin() ? '' : ' (developer)');
   render();
   clearInterval(pollTimer);
   pollTimer = setInterval(() => { if (!document.hidden && S.key) refresh(); }, 5000);
@@ -538,38 +734,43 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && S.
 
 // ---------- navigation ----------
 function renderNav() {
-  const counts = { devices: S.data.devices.length, developers: S.data.developers.filter((u) => u.active).length, activity: null };
-  const html = (mobile) => Object.entries(VIEWS).map(([id, v]) => `
+  const counts = { devices: S.data.devices.length, developers: S.data.developers.filter((u) => u.active).length,
+    projects: S.data.projects.filter((p) => !p.archived).length, alerts: S.data.alerts.filter((a) => a.level !== 'info').length };
+  const html = (mobile) => views().map(([id, v]) => `
     <button type="button" data-view="${id}" class="${S.view === id ? 'active' : ''}" ${S.view === id ? 'aria-current="page"' : ''}>
       ${mobile ? '' : `<svg><use href="#${v.icon}"/></svg>`}<span>${v.label}</span>
-      ${!mobile && counts[id] != null ? `<span class="count">${counts[id]}</span>` : ''}
+      ${!mobile && counts[id] != null ? `<span class="count ${id === 'alerts' && counts[id] ? 'hot' : ''}">${counts[id]}</span>` : ''}
     </button>`).join('');
   $('nav').innerHTML = html(false);
   $('mobile-nav').innerHTML = html(true);
   const v = VIEWS[S.view];
   $('crumb').textContent = v.label; $('title').textContent = v.title; $('subtitle').textContent = v.sub;
-  $('top-action').hidden = !v.action;
+  $('top-action').hidden = !v.action || !isAdmin();
   $('top-action').innerHTML = v.action ? `<svg><use href="#i-plus"/></svg>${esc(v.action)}` : '';
   for (const id of Object.keys(VIEWS)) $(`view-${id}`).hidden = id !== S.view;
   const chat = { mattermost: 'Connected to Mattermost', slack: 'Connected to Slack', none: 'No chat connected' }[S.data.chat] || '';
   $('chat-line').textContent = chat;
+  $('notice').hidden = !S.old && !(isAdmin() && S.data.me.shared);
+  $('notice').innerHTML = S.old ? '<b>Restart the DeviceTrack server</b> to finish the update: this page is newer than the server.'
+    : 'Everyone uses the same password here. <button class="link-btn" type="button" id="make-account" style="font-size:13px">Make your own admin account</button> to turn that off, so the log shows who really did what.';
 }
 for (const navId of ['nav', 'mobile-nav']) {
   $(navId).addEventListener('click', (e) => {
     const b = e.target.closest('button[data-view]');
     if (!b) return;
-    S.view = b.dataset.view; history.replaceState(null, '', `#${S.view}`);
+    S.view = b.dataset.view; S.fresh = true; history.replaceState(null, '', `#${S.view}`);
     render();
   });
 }
 window.addEventListener('hashchange', () => {
   const v = location.hash.slice(1);
-  if (VIEWS[v] && v !== S.view) { S.view = v; render(); }
+  if (S.data && v !== S.view && views().some(([id]) => id === v)) { S.view = v; S.fresh = true; render(); }
 });
-$('top-action').addEventListener('click', () => (S.view === 'devices' ? openAddDevice() : openAddDev()));
+$('top-action').addEventListener('click', () => ({ devices: openAddDevice, developers: openAddDev, projects: () => openProject(null), settings: openAccount })[S.view]?.());
+$('notice').addEventListener('click', (e) => { if (e.target.id === 'make-account') openAccount(); });
 
 function seg(el, key, options) {
-  el.innerHTML = options.map(([v, label]) => `<button type="button" data-v="${esc(v)}" class="${S.f[key] === v ? 'on' : ''}" aria-pressed="${S.f[key] === v}">${esc(label)}</button>`).join('');
+  el.innerHTML = options.map(([v, label, n]) => `<button type="button" data-v="${esc(v)}" class="${S.f[key] === v ? 'on' : ''}" aria-pressed="${S.f[key] === v}">${esc(label)}${n == null ? '' : ` <span>${n}</span>`}</button>`).join('');
   el.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; S.f[key] = b.dataset.v; render(); };
 }
 
@@ -578,44 +779,33 @@ function filteredDevices() {
   const q = S.f.q.trim().toLowerCase();
   return S.data.devices.filter((d) => {
     if (S.f.office === '_away' ? d.office : S.f.office && homeOffice(d) !== S.f.office) return false;
-    if (S.f.status === '_stale' ? !d.stale : S.f.status && d.status !== S.f.status) return false;
+    if (S.f.status === '_stale' ? !d.stale : S.f.status === '_offline' ? !d.offline : S.f.status && shown(d) !== S.f.status) return false;
     if (S.f.platform && d.platform !== S.f.platform) return false;
     if (!q) return true;
-    return [`#${d.id}`, d.name, d.model, d.manufacturer, d.assetTag, d.notes, d.holder?.name, d.osVersion]
+    return [`#${d.id}`, d.name, d.model, d.manufacturer, d.assetTag, d.notes, d.holder?.name, d.project?.name, d.osVersion]
       .some((v) => v && String(v).toLowerCase().includes(q));
   });
 }
 
 function renderDevices() {
   const ds = S.data.devices;
-  const avail = ds.filter((d) => d.status === 'available');
-  const stale = ds.filter((d) => d.stale);
-  const officeStats = S.data.offices.map((o) => {
-    const here = ds.filter((d) => homeOffice(d) === o.id);
-    return `<div class="stat"><button type="button" data-office="${esc(o.id)}"><div class="k">${esc(o.name)}</div>
-      <div class="v">${here.filter((d) => d.status === 'available').length}<small> / ${here.length}</small></div><div class="s">free here</div></button></div>`;
-  }).join('');
-  $('stats').innerHTML = `
-    <div class="stat"><div class="k">All devices</div><div class="v">${ds.length}</div>
-      <div class="s">${ds.filter((d) => d.platform === 'android').length} Android \u00b7 ${ds.filter((d) => d.platform === 'ios').length} iOS</div></div>
-    <div class="stat"><button type="button" data-status="available"><div class="k">Available now</div><div class="v" style="color:var(--ok)">${avail.length}</div>
-      <div class="s">${ds.filter((d) => d.status === 'checked_out').length} checked out</div></button></div>
-    ${officeStats}
-    <div class="stat"><button type="button" data-status="_stale"><div class="k">Not seen ${S.data.rules.missingDays}+ days</div>
-      <div class="v" style="color:${stale.length ? 'var(--bad)' : 'inherit'}">${stale.length}</div>
-      <div class="s">${ds.filter((d) => d.status === 'maintenance').length} in maintenance</div></button></div>`;
-  $('stats').onclick = (e) => {
-    const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.office) S.f.office = S.f.office === b.dataset.office ? '' : b.dataset.office;
-    if (b.dataset.status) S.f.status = S.f.status === b.dataset.status ? '' : b.dataset.status;
-    render();
-  };
-
-  seg($('f-office'), 'office', [['', 'All'], ...S.data.offices.map((o) => [o.id, o.name]), ['_away', 'Away']]);
-  seg($('f-status'), 'status', [['', 'All status'], ['available', 'Available'], ['checked_out', 'Checked out'], ['maintenance', 'Maintenance'], ['_stale', 'Not seen']]);
+  // Only the statuses there are, so the row stays short.
+  const tabs = [['available', 'Available', (d) => shown(d) === 'available'], ['checked_out', 'In use', (d) => shown(d) === 'checked_out'], ['_offline', 'Offline', (d) => d.offline],
+    ['_stale', 'Not seen for days', (d) => d.stale], ['maintenance', 'Maintenance', (d) => shown(d) === 'maintenance'], ['lost', 'Lost', (d) => shown(d) === 'lost']]
+    .map(([id, label, is]) => [id, label, ds.filter(is).length]).filter(([id, , n]) => n || id === 'available' || id === 'checked_out' || id === S.f.status);
+  seg($('f-status'), 'status', [['', 'All', ds.length], ...tabs]);
+  if (document.activeElement !== $('f-office')) {
+    $('f-office').innerHTML = `<option value="">All offices</option>${S.data.offices.map((o) => {
+      const here = ds.filter((d) => homeOffice(d) === o.id);
+      return `<option value="${esc(o.id)}">${esc(o.name)} (${here.filter((d) => shown(d) === 'available').length} of ${here.length} free)</option>`;
+    }).join('')}<option value="_away">Away</option>`;
+  }
+  $('f-office').value = S.f.office;
+  renderSaved(); renderHead();
   $('f-platform').value = S.f.platform;
 
-  const list = filteredDevices();
+  const list = sorted(filteredDevices());
+  for (const id of [...S.picked]) if (!ds.some((d) => d.id === id)) S.picked.delete(id);
   if (!ds.length) {
     $('device-rows').innerHTML = `<tr><td colspan="9" class="empty"><b>No devices yet</b>
       Install the app on a phone and enroll it, or use \u201cAdd device\u201d for a phone without the app.</td></tr>`;
@@ -624,54 +814,214 @@ function renderDevices() {
   } else {
     $('device-rows').innerHTML = list.map((d) => {
       const loc = whereText(d);
-      const tags = [d.stale && '<span class="tag bad">not seen</span>', !d.tracked && '<span class="tag">no app</span>', d.mdm?.locked && '<span class="tag ok">locked</span>', d.mdm?.error && '<span class="tag bad">lock problem</span>'].filter(Boolean).join(' ');
+      const tags = [d.offline && !d.stale && shown(d) !== 'offline' && '<span class="tag">offline</span>', d.pending && `<span class="tag warn" title="Made on the phone, not received yet">${d.pending} not synced</span>`, d.stale && '<span class="tag bad">not seen</span>', !d.tracked && '<span class="tag">no app</span>', d.locate?.on && `<span class="tag ${d.locate.problem ? 'bad' : 'ok'}">${d.locate.problem ? 'can\u2019t be located' : 'tracking'}</span>`, d.mdm?.locked && '<span class="tag">locked</span>', d.mdm?.error && '<span class="tag bad">lock problem</span>'].filter(Boolean).join(' ');
       const batt = d.battery == null ? '<span class="t-muted">\u2014</span>'
         : `<span class="batt ${d.battery <= 15 && !d.charging ? 'low' : ''}">${d.battery}%${d.charging ? ' \u26a1' : ''}</span>`;
       return `<tr class="click" data-id="${d.id}" tabindex="0">
-        <td class="t-id">#${d.id}${d.assetTag ? `<div class="t-muted">${esc(d.assetTag)}</div>` : ''}</td>
-        <td><div class="t-name">${esc(d.name)} ${tags}</div><div class="t-sub">${esc([d.model && d.model !== d.name ? d.model : '', d.notes].filter(Boolean).join(' \u00b7 '))}</div></td>
-        <td class="t-muted">${osName(d.platform)}${d.osVersion ? ' ' + esc(d.osVersion) : ''}</td>
+        <td><input type="checkbox" data-pick ${S.picked.has(d.id) ? 'checked' : ''} aria-label="Select ${esc(d.name)}"></td>
+        <td><div class="t-name">${esc(d.name)} ${tags}</div><div class="t-sub">${esc([`#${d.id}`, `${osName(d.platform)}${d.osVersion ? ' ' + d.osVersion : ''}`, d.assetTag].filter(Boolean).join(' \u00b7 '))}</div></td>
+        <td><span class="status st-${shown(d)}"><i></i>${STATUS_LABEL[shown(d)]}</span></td>
+        <td class="nowrap">${d.holder ? `<div class="clip" title="${esc(d.holder.name)}">${esc(d.holder.name)}</div><div class="t-muted">for ${duration(d.holder.since)}${d.project ? ` \u00b7 ${esc(d.project.name)}` : ''}</div>` : '<span class="t-muted">\u2014</span>'}</td>
         <td class="nowrap">${esc(loc.text)}${loc.sub ? `<div class="t-muted">${esc(loc.sub)}</div>` : ''}</td>
-        <td><span class="status st-${d.status}"><i></i>${STATUS_LABEL[d.status]}</span></td>
-        <td class="nowrap">${d.holder ? `<div class="clip" title="${esc(d.holder.name)}">${esc(d.holder.name)}</div><div class="t-muted">for ${duration(d.holder.since)}</div>` : '<span class="t-muted">\u2014</span>'}</td>
+        <td>${wifiCell(d)}</td>
         <td>${batt}</td>
         <td class="t-muted" title="${d.lastSeen ? esc(new Date(d.lastSeen).toLocaleString()) : ''}">${d.tracked ? ago(d.lastSeen) : '\u2014'}</td>
         <td class="t-right"><button class="btn ghost" type="button" tabindex="-1">${d.status === 'available' ? 'Assign' : 'Manage'}</button></td>
       </tr>`;
     }).join('');
   }
-  $('device-count').textContent = `Showing ${list.length} of ${plural(ds.length, 'device')}`;
+  renderBulk();
+  $('device-count').textContent = list.length === ds.length ? plural(ds.length, 'device') : `Showing ${list.length} of ${plural(ds.length, 'device')}`;
 }
+const COLUMNS = [['name', 'Device', (d) => d.name.toLowerCase()], ['status', 'Status', (d) => STATUS_LABEL[shown(d)]], ['holder', 'Used by', (d) => d.holder?.name.toLowerCase() ?? '\uffff'],
+  ['office', 'Location', (d) => whereText(d).text], ['wifi', 'Keep Wi-Fi on', (d) => (!d.wifi || d.platform !== 'android' ? 2 : d.wifiOff ? 1 : 0)], ['battery', 'Battery', (d) => d.battery ?? 101], ['seen', 'Last seen', (d) => -new Date(d.lastSeen || 0)]];
+function sorted(list) {
+  const key = COLUMNS.find(([id]) => id === S.sort.by)?.[2];
+  if (!key) return list;
+  return [...list].sort((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : a.id - b.id) * (S.sort.down ? -1 : 1); });
+}
+function renderHead() {
+  const arrow = (id) => (S.sort.by === id ? (S.sort.down ? ' \u2193' : ' \u2191') : '');
+  $('device-head').innerHTML = `<th><input type="checkbox" id="pick-all" aria-label="Select all shown"></th>${COLUMNS.map(([id, label]) => `<th class="sort" ${id === 'wifi' ? 'title="On: Wi-Fi stays on after a return. Off: it goes off when the phone is returned, then comes on briefly every 15 minutes."' : ''} tabindex="0" data-sort="${id}" aria-sort="${S.sort.by === id ? (S.sort.down ? 'descending' : 'ascending') : 'none'}">${label}${arrow(id)}</th>`).join('')}<th class="t-right"><span class="sr">Action</span></th>`;
+}
+$('device-head').addEventListener('click', (e) => {
+  if (e.target.id === 'pick-all') {
+    for (const d of filteredDevices()) if (e.target.checked) S.picked.add(d.id); else S.picked.delete(d.id);
+    const on = e.target.checked;
+    renderDevices(); $('pick-all').checked = on;
+    return;
+  }
+  const by = e.target.closest('[data-sort]')?.dataset.sort;
+  if (!by) return;
+  S.sort = { by, down: S.sort.by === by && !S.sort.down };
+  renderDevices();
+  $('device-head').querySelector(`[data-sort="${by}"]`).focus();
+});
+$('device-head').addEventListener('keydown', (e) => { if (e.target.dataset.sort && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.target.click(); } });
+
+// ---------- Wi-Fi ----------
+const WIFI = { connected: 'Connected', on: 'On, not connected', off: 'Off', not_connected: 'Not on Wi-Fi' };
+function wifiText(d) {
+  const w = d.wifi, r = w?.request;
+  if (r?.status === 'waiting') return d.offline || (d.ring && !d.ring.online) ? `Will turn ${r.on ? 'on' : 'off'} when it connects` : `Turning ${r.on ? 'on' : 'off'}\u2026`;
+  if (r?.status === 'accepted') return `Turning ${r.on ? 'on' : 'off'}, not confirmed yet`;
+  return w?.state ? WIFI[w.state] : 'Not known';
+}
+const wifiBusy = (d) => ['waiting', 'accepted'].includes(d.wifi?.request?.status);
+/** One switch per Android phone: does its Wi-Fi stay on after a return? Below it, how its Wi-Fi is now. */
+function wifiCell(d) {
+  if (!d.wifi) return '<span class="t-muted">\u2014</span>';
+  if (d.platform !== 'android') return `<span class="t-muted" title="An iPhone app can\u2019t switch Wi-Fi">${esc(wifiText(d))}</span>`;
+  // Apps before 1.3 hear about a return on the dashboard late, or not at all.
+  const [major, minor] = String(d.appVersion || '0.0').split('.').map(Number);
+  const oldApp = !(major > 1 || (major === 1 && minor >= 3));
+  const note = d.wifiOff && oldApp ? '<span style="color:var(--warn)">needs app 1.3</span>'
+    : d.wifiOff && d.locate?.on ? 'on while tracked' : `<span title="${d.wifi.at ? `Reported ${esc(ago(d.wifi.at))}` : ''}">now: ${esc(wifiText(d).toLowerCase())}</span>`;
+  return `<div class="wifi-cell">${isAdmin() ? `<input class="switch" type="checkbox" role="switch" data-wifi ${d.wifiOff ? '' : 'checked'} aria-label="Keep Wi-Fi on after a return: ${esc(d.name)}">` : d.wifiOff ? 'Off' : 'On'}<span class="t-muted">${note}</span></div>`;
+}
+
+// ---------- location tracking ----------
+const TRACK = { active: ['Active', 'ok'], pending: ['Pending', 'warn'], failed: ['Failed', 'bad'], completed: ['Completed', ''] };
+const MOBILE = { on: 'On', off: 'Off', airplane: 'Off, airplane mode is on', no_sim: 'No SIM card' };
+const trackTag = (l) => (l.status ? `<span class="tag ${TRACK[l.status][1]}">${TRACK[l.status][0]}</span>` : '<span class="t-muted">Inactive</span>');
+const trackButton = (l) => (l.on ? 'Cancel request' : 'Request location');
+const track = (d, on, el) => act(el, () => api(`/devices/${d.id}/locate`, { method: 'POST', body: { on } }),
+  on ? (d.locate.on ? `Asked ${d.name} for a fresh location.` : `Asked ${d.name} for its location. It keeps sending it until you cancel.`) : 'Location request cancelled.');
+
+// ---------- several at once ----------
+const projectOptions = (selected) => S.data.projects.filter((p) => !p.archived || p.id === selected)
+  .map((p) => `<option value="${p.id}" ${p.id === selected ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+function renderBulk() {
+  $('bulk').hidden = !S.picked.size;
+  if (!S.picked.size) return;
+  $('bulk-count').textContent = `${plural(S.picked.size, 'device')} selected`;
+  for (const [id, first, options] of [['bulk-dev', 'Choose developer\u2026', devOptions(null)], ['bulk-project', 'No project', projectOptions()]]) {
+    const el = $(id), keep = el.value;
+    if (document.activeElement === el) continue;
+    el.innerHTML = `<option value="">${first}</option>${options}`; el.value = keep;
+    if (el.selectedIndex < 0) el.value = '';
+  }
+  $('bulk-project').hidden = S.old;
+}
+async function bulk(btn, path, body, done) {
+  btn.disabled = true;
+  const failed = [];
+  let n = 0;
+  for (const id of [...S.picked]) {
+    const d = S.data.devices.find((x) => x.id === id);
+    if (!d || (path === 'return' && !d.holder)) { S.picked.delete(id); continue; }
+    try { await api(`/devices/${id}/${path}`, { method: 'POST', body }); S.picked.delete(id); n++; }
+    catch (e) { if (e.message === 'Signed out') return; failed.push(e.message); }
+  }
+  btn.disabled = false;
+  toast(failed.length ? `${n} done, ${failed.length} not: ${failed[0]}` : `${plural(n, 'device')} ${done}.`, failed.length ? 'error' : 'ok');
+  await refresh(); renderDevices();
+}
+$('bulk-assign').addEventListener('click', async (e) => {
+  const userId = $('bulk-dev').value;
+  if (!userId) { toast('Choose a developer first.', 'error'); $('bulk-dev').focus(); return; }
+  const btn = e.currentTarget, name = $('bulk-dev').selectedOptions[0].textContent;
+  const taken = [...S.picked].filter((id) => { const h = S.data.devices.find((d) => d.id === id)?.holder; return h && h.id !== userId; }).length;
+  if (taken && !(await confirmBox(`Assign to ${name}?`, `${plural(taken, 'device')} ${taken === 1 ? 'is' : 'are'} with someone else now, and will be taken over.`, 'Assign'))) return;
+  await bulk(btn, 'checkout', { userId, projectId: Number($('bulk-project').value) || null }, `assigned to ${name}`);
+});
+$('bulk-return').addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  const n = [...S.picked].filter((id) => S.data.devices.find((d) => d.id === id)?.holder).length;
+  if (!n) { toast('None of these is checked out.', 'error'); return; }
+  if (await confirmBox(`Mark ${plural(n, 'device')} as returned?`, 'Only the ones that are in use change.', 'Mark returned')) await bulk(btn, 'return', {}, 'marked as returned');
+});
+$('bulk-clear').addEventListener('click', () => { S.picked.clear(); renderDevices(); });
+
+// ---------- saved filters (in this browser) ----------
+const FILTERS = ['q', 'office', 'status', 'platform'];
+const savedFilters = () => { try { return JSON.parse(localStorage.getItem('dt-filters')) || {}; } catch { return {}; } };
+function renderSaved() {
+  const all = savedFilters();
+  const now = Object.keys(all).find((n) => FILTERS.every((k) => (all[n][k] || '') === S.f[k]));
+  const any = FILTERS.some((k) => S.f[k]);
+  if (document.activeElement === $('f-saved')) return;
+  $('f-saved').innerHTML = `<option value="">Saved filters</option>${Object.keys(all).map((n) => `<option value="=${esc(n)}" ${n === now ? 'selected' : ''}>${esc(n)}</option>`).join('')}
+    ${any && !now ? '<option value="+">Save these filters\u2026</option>' : ''}${now ? `<option value="-">Delete \u201c${esc(now)}\u201d</option>` : ''}`;
+  $('f-saved').dataset.now = now || '';
+  $('f-saved').hidden = !any && !Object.keys(all).length;
+}
+$('f-saved').addEventListener('change', (e) => {
+  const v = e.target.value, all = savedFilters();
+  e.target.blur();
+  if (v === '+') {
+    const name = (prompt('Name for these filters', '') || '').trim().slice(0, 40);
+    if (name) all[name] = Object.fromEntries(FILTERS.map((k) => [k, S.f[k]]));
+  } else if (v === '-') delete all[e.target.dataset.now];
+  else for (const k of FILTERS) S.f[k] = all[v.slice(1)]?.[k] || '';
+  localStorage.setItem('dt-filters', JSON.stringify(all));
+  $('q').value = S.f.q;
+  renderDevices();
+});
+
+// ---------- suggest a phone ----------
+function suggestions() {
+  const platform = $('s-platform').value, office = $('s-office').value;
+  return S.data.devices.filter((d) => shown(d) === 'available' && !d.stale && (!platform || d.platform === platform))
+    .map((d) => {
+      const near = office && homeOffice(d) === office, low = d.battery != null && d.battery < 30 && !d.charging;
+      const rested = Math.min(14, (Date.now() - new Date(d.lastUnlock || d.createdAt)) / 86400000);
+      const why = [d.office ? `in ${d.office.name}` : whereText(d).text, d.battery != null && `battery ${d.battery}%`, d.lastUnlock ? `last used ${ago(d.lastUnlock)}` : 'not used yet'].filter(Boolean);
+      return { d, why, score: (near ? 100 : 0) - (low ? 40 : 0) + (d.battery ?? 50) / 10 + rested };
+    }).sort((a, b) => b.score - a.score).slice(0, 3);
+}
+function renderSuggest() {
+  const list = suggestions();
+  $('s-list').innerHTML = list.length ? list.map(({ d, why }) => `<div class="holder-box" style="grid-template-columns:1fr auto;align-items:center"><div><div class="big">${esc(d.name)}</div>
+    <div class="t-muted" style="white-space:normal">${esc(why.join(' \u00b7 '))}</div></div><button class="btn primary" type="button" data-open="${d.id}">Assign</button></div>`).join('')
+    : '<div class="t-muted">Nothing is free right now with these choices.</div>';
+}
+$('suggest').addEventListener('click', () => {
+  $('s-office').innerHTML = `<option value="">Any</option>${S.data.offices.map((o) => `<option value="${esc(o.id)}">${esc(o.name)}</option>`).join('')}`;
+  renderSuggest(); $('suggest-dlg').showModal();
+});
+$('suggest-dlg').addEventListener('change', renderSuggest);
+$('suggest-dlg').addEventListener('click', (e) => { const b = e.target.closest('[data-open]'); if (b) { $('suggest-dlg').close(); openPanel(Number(b.dataset.open)); } });
+
 $('q').addEventListener('input', (e) => { S.f.q = e.target.value; renderDevices(); });
+$('f-office').addEventListener('change', (e) => { S.f.office = e.target.value; e.target.blur(); renderDevices(); });
 $('f-platform').addEventListener('change', (e) => { S.f.platform = e.target.value; renderDevices(); });
-$('device-rows').addEventListener('click', (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) openPanel(Number(tr.dataset.id)); });
+async function setWifiRule(id, wifiOff, el) {
+  const name = S.data.devices.find((d) => d.id === id).name;
+  await act(el, () => api(`/devices/${id}`, { method: 'PATCH', body: { wifiOff } }), wifiOff ? `${name}: Wi-Fi goes off when it\u2019s returned.` : `${name}: Wi-Fi stays on after a return.`);
+  renderDevices(); // also puts the switch back if that didn't work
+  $('device-rows').querySelector(`tr[data-id="${id}"] [data-wifi]`)?.focus();
+}
+$('device-rows').addEventListener('change', (e) => {
+  const id = Number(e.target.closest('tr')?.dataset.id);
+  if (e.target.matches('[data-pick]')) { if (e.target.checked) S.picked.add(id); else S.picked.delete(id); renderBulk(); }
+  if (e.target.matches('[data-wifi]')) setWifiRule(id, !e.target.checked, e.target);
+});
+$('device-rows').addEventListener('click', (e) => { if (e.target.closest('td:first-child, .switch')) return; const tr = e.target.closest('tr[data-id]'); if (tr) openPanel(Number(tr.dataset.id)); });
 $('device-rows').addEventListener('keydown', (e) => {
+  if (e.target.matches('input')) return;
   const tr = e.target.closest('tr[data-id]');
   if (tr && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openPanel(Number(tr.dataset.id)); }
 });
 
+// The menu closes after a choice, a click elsewhere, or Escape.
+document.addEventListener('click', (e) => { if (!e.target.closest('#more summary')) $('more').open = false; });
+$('more').addEventListener('keydown', (e) => { if (e.key === 'Escape') { $('more').open = false; $('more').querySelector('summary').focus(); } });
+
 $('export').addEventListener('click', () => {
-  const rows = [['ID', 'Asset tag', 'Name', 'Platform', 'OS version', 'Model', 'Status', 'Holder', 'Holding since', 'Office', 'Battery', 'Last seen', 'Notes']];
-  for (const d of filteredDevices()) {
-    rows.push([d.id, d.assetTag, d.name, osName(d.platform), d.osVersion, d.model, STATUS_LABEL[d.status], d.holder?.name,
-      d.holder?.since, whereText(d).text, d.battery, d.lastSeen, d.notes]);
+  const rows = [['ID', 'Asset tag', 'Name', 'Platform', 'OS version', 'Model', 'Status', 'Holder', 'Holding since', 'Project', 'Office', 'Wi-Fi', 'Battery', 'App version', 'Last seen', 'Notes']];
+  for (const d of sorted(filteredDevices())) {
+    rows.push([d.id, d.assetTag, d.name, osName(d.platform), d.osVersion, d.model, STATUS_LABEL[shown(d)], d.holder?.name,
+      d.holder?.since, d.project?.name, whereText(d).text, d.wifi ? wifiText(d) : '', d.battery, d.appVersion, d.lastSeen, d.notes]);
   }
-  const csv = rows.map((r) => r.map((v) => {
-    let s = String(v ?? '');
-    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; // keep spreadsheets from running formulas
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  }).join(',')).join('\r\n');
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' }));
-  a.download = `devices-${new Date().toISOString().slice(0, 10)}.csv`;
-  a.click(); URL.revokeObjectURL(a.href);
+  saveCsv(rows, `devices-${new Date().toISOString().slice(0, 10)}.csv`);
 });
 
 // ---------- device panel ----------
 let lastFocus = null;
 function openPanel(id) {
   lastFocus = document.activeElement;
-  S.openDevice = id;
+  S.openDevice = id; S.folds.clear();
   renderPanel(true);
   $('scrim').hidden = false; $('panel').hidden = false;
   $('p-close').focus();
@@ -683,7 +1033,6 @@ function closePanel() {
   if (lastFocus && document.contains(lastFocus)) lastFocus.focus();
 }
 $('p-close').addEventListener('click', closePanel);
-$('p-done').addEventListener('click', closePanel);
 $('scrim').addEventListener('click', closePanel);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !document.querySelector('dialog[open]')) closePanel(); });
 
@@ -704,19 +1053,28 @@ function renderPanel(full = false) {
   const loc = whereText(d);
   const history = S.data.events.filter((e) => e.device_id === d.id).slice(0, 12);
 
-  const holderHtml = d.status === 'maintenance'
+  const projectPick = S.old ? '' : `<label class="f"><span>Project <span class="hint">(optional)</span></span><select class="input" id="p-project"><option value="">No project</option>${projectOptions()}</select></label>`;
+  const holderHtml = d.status === 'lost'
+    ? `<div class="holder-box"><div><span class="status st-lost"><i></i>Lost</span></div>
+        <div class="t-muted" style="white-space:normal">Since ${esc(when(d.lostAt))}${d.holder ? `, last with <b>${esc(d.holder.name)}</b>` : ''}. It counts as found when someone checks in on the phone itself.</div>
+        ${isAdmin() ? '<div><button class="btn primary" type="button" data-act="found">Mark as found</button></div>' : ''}</div>`
+    : d.status === 'maintenance'
     ? `<div class="holder-box"><div><span class="status st-maintenance"><i></i>In maintenance</span></div>
         <div class="t-muted">Nobody can check it out until it is back in service.</div>
-        <div><button class="btn" type="button" data-act="unmaint">Back in service</button></div></div>`
+        ${isAdmin() ? '<div><button class="btn" type="button" data-act="unmaint">Back in service</button></div>' : ''}</div>`
     : d.holder
-      ? `<div class="holder-box"><div><span class="status st-checked_out"><i></i>Checked out</span></div>
+      ? `<div class="holder-box"><div><span class="status st-checked_out"><i></i>In use</span>${d.offline ? ' <span class="tag">phone is offline</span>' : ''}</div>
           <div class="big">${esc(d.holder.name)}</div>
           <div class="t-muted">since ${esc(when(d.holder.since))} (${duration(d.holder.since)})</div>
+          ${S.old ? '' : `<label class="f">Project <select class="input" id="p-now"><option value="">No project</option>${projectOptions(d.project?.id)}</select></label>`}
+          ${d.offline ? '<div class="t-muted" style="white-space:normal">Check-ins and returns made on it while offline show up here once it connects.</div>' : ''}
           <div class="inline"><button class="btn primary" type="button" data-act="return">Mark returned</button></div>
           <label class="f">Give it to someone else
             <div class="inline"><select class="input" id="p-assign"><option value="">Choose developer\u2026</option>${devOptions(d.holder.id)}</select>
             <button class="btn" type="button" data-act="assign">Reassign</button></div></label></div>`
-      : `<div class="holder-box"><div><span class="status st-available"><i></i>Available</span></div>
+      : `<div class="holder-box"><div><span class="status st-${shown(d)}"><i></i>${STATUS_LABEL[shown(d)]}</span></div>
+          ${shown(d) === 'offline' ? '<div class="t-muted" style="white-space:normal">Nobody has it as far as we know. If someone checked in while it was offline, that shows up once it connects.</div>' : ''}
+          ${projectPick}
           <label class="f">Assign to
             <div class="inline"><select class="input" id="p-assign"><option value="">Choose developer\u2026</option>${devOptions(null)}</select>
             <button class="btn primary" type="button" data-act="assign">Assign</button></div></label></div>`;
@@ -725,10 +1083,18 @@ function renderPanel(full = false) {
       <dt>Location</dt><dd>${esc(loc.text)}${loc.sub ? ` <span class="t-muted">(${esc(loc.sub)})</span>` : ''}</dd>
       ${d.tracked ? `<dt>Last seen</dt><dd>${d.lastSeen ? esc(when(d.lastSeen)) : 'never'}${d.stale ? ' <span class="tag bad">not seen</span>' : ''}</dd>
       <dt>Last used</dt><dd>${d.lastUnlock ? esc(when(d.lastUnlock)) : '\u2014'}</dd>
-      <dt>Battery</dt><dd>${d.battery == null ? '\u2014' : `${d.battery}%${d.charging ? ' (charging)' : ''}`}</dd>` : ''}
+      <dt>Battery</dt><dd>${d.battery == null ? '\u2014' : `${d.battery}%${d.charging ? ' (charging)' : ''}`}</dd>
+      ${d.wifi ? `<dt>Wi-Fi</dt><dd>${esc(wifiText(d))}${d.wifi.at ? ` <span class="t-muted">(${esc(ago(d.wifi.at))})</span>` : ''}</dd>` : ''}
+      ${d.mobile ? `<dt>Mobile data</dt><dd>${MOBILE[d.mobile]}</dd>` : ''}
+      ${d.appVersion ? `<dt>App version</dt><dd>${esc(d.appVersion)}</dd>` : ''}
+      ${d.syncedAt || d.pending ? `<dt>Last synced</dt><dd>${d.syncedAt ? esc(when(d.syncedAt)) : 'never'}${d.pending ? ` <span class="tag warn">${d.pending} waiting</span>` : ''}</dd>` : ''}
+      ${d.protection ? `<dt>Uninstalling</dt><dd>${{ owner: 'Blocked', admin: 'Needs an extra step in the phone\u2019s settings', none: '<span class="tag warn">Not protected</span>' }[d.protection]}</dd>` : ''}` : ''}
       <dt>Model</dt><dd>${esc([d.manufacturer, d.model].filter(Boolean).join(' ') || '\u2014')}</dd>
+      ${d.notes ? `<dt>Notes</dt><dd>${esc(d.notes)}</dd>` : ''}
+      ${d.locate?.wifi ? `<dt>Wi-Fi point</dt><dd>${esc([d.locate.wifi.ssid, d.locate.wifi.bssid].filter(Boolean).join(' \u00b7 '))}</dd>` : ''}
       <dt>Added</dt><dd>${esc(when(d.createdAt))}</dd>
     </dl>`;
+  const fold = (id, title, html) => `<details class="fold" data-fold="${id}" ${S.folds.has(id) ? 'open' : ''}><summary>${title}</summary><div>${html}</div></details>`;
 
   const m = d.mdm;
   const apple = apple_();
@@ -765,44 +1131,42 @@ function renderPanel(full = false) {
     : !r.supported ? 'Update the DeviceTrack app on this phone to ring it.'
     : r.status === 'ringing' ? '<span class="tag warn">Ringing now</span>'
     : r.status === 'waiting' ? (r.online ? 'Reaching the phone\u2026' : `The phone is offline. It rings if it connects within 30 minutes${d.wifiOff ? ' (it looks about every 15 minutes)' : ''}.`)
-    : r.status === 'found' ? `<span class="tag ok">Found</span> ${esc(when(r.at))}`
-    : r.status === 'timeout' ? `It rang ${esc(when(r.at))}, but nobody stopped it.`
-    : r.status === 'expired' ? 'It didn\u2019t connect in time, so it didn\u2019t ring.'
-    : r.online ? 'Online. It rings loudly, even when locked or on silent.' : 'Offline right now. It rings once it connects.';
+    : r.status && Date.now() - new Date(r.at) < 3600000 ? (r.status === 'found' ? `<span class="tag ok">Found</span> ${esc(when(r.at))}`
+      : r.status === 'timeout' ? `It rang ${esc(when(r.at))}, but nobody stopped it.` : r.status === 'expired' ? 'It didn\u2019t connect in time, so it didn\u2019t ring.' : '')
+    : r.online || ios ? '' : d.wifiOff && d.wifi?.state === 'off' && !d.offline ? 'Its Wi-Fi is off. It rings when it next checks in, within 15 minutes.' : 'Offline right now. It rings if it connects within 30 minutes.';
   const clue = [!d.holder && lastWith && `last with ${lastWith}`, loc.text, d.battery != null && `battery ${d.battery}%`].filter(Boolean).join(' \u00b7 ');
-  const ringHtml = !r ? '' : `<div><h3 class="section-title">Find this phone</h3><div class="holder-box">
-      <div>${ringState}</div>
-      ${r.supported ? pushTag : ''}
-      ${r.supported && !ios && !r.online ? `<div class="t-muted" style="white-space:normal">Seen ${d.lastSeen ? esc(when(d.lastSeen)) : 'never'} \u00b7 ${esc(clue)}</div>` : ''}
-      <div><button class="btn ${ringing ? '' : 'primary'}" type="button" data-act="${ringing ? 'ring-stop' : 'ring'}" ${r.supported ? '' : 'disabled'}>${ringing ? 'Stop' : 'Ring phone'}</button></div>
-      ${ios ? '' : `<label class="check"><input type="checkbox" role="switch" data-wifi ${d.wifiOff ? 'checked' : ''}>
-        <span>Turn Wi-Fi off after a return<small>Saves some battery, but ringing can then take 15 minutes or more.</small></span></label>`}
-    </div></div>`;
 
   const l = d.locate;
   const offline = r && !ios && !r.online;
   const quiet = l && Date.now() - new Date(l.askedAt) > 45000; // asked a while ago, and nothing heard yet
   const locState = !l ? '' : !l.supported ? 'Update the DeviceTrack app on this phone to get its location.'
-    : l.status === 'waiting' && (offline || (quiet && !l.problem)) ? (ios ? d.pushProblem ? 'Waiting for someone to open DeviceTrack on it.' : 'Waiting for it. Apple decides when it wakes up; it also answers when someone opens DeviceTrack.' : 'Waiting for the phone. It sends its location as soon as it connects, however long that takes.')
-    : l.status === 'waiting' && !l.problem ? 'Asking the phone\u2026 this can take half a minute.'
-    : l.problem === 'off' && ios ? '<span class="tag bad">Location is off</span> Turn on Location Services in its settings. It keeps trying.'
-    : l.problem === 'off' ? '<span class="tag bad">Location is off</span> Turn it on in the phone\u2019s settings, or set the phone up once over USB so it can do that itself (see the README). It keeps trying.'
-    : l.problem === 'denied' ? '<span class="tag bad">Not allowed</span> Open DeviceTrack on the phone and allow location all the time. It keeps trying.'
-    : l.problem === 'failed' ? `The phone can\u2019t work out where it is yet. It tries again${ios ? '' : ' every few minutes'}.`
-    : l.place ? '' : 'The phone only sends it when you ask. The activity log shows who asked.';
+    : !l.on ? ''
+    : l.problem === 'off' ? (ios ? 'Location is off. Turn on Location Services in its settings. It keeps trying.' : 'Location is off. Turn it on in the phone\u2019s settings, or set the phone up once over USB so it can do that itself (see the README). It keeps trying.')
+    : l.problem === 'denied' ? 'Not allowed. Open DeviceTrack on the phone and allow location all the time. It keeps trying.'
+    : l.problem === 'failed' ? 'The phone can\u2019t work out where it is yet. It keeps trying.'
+    : offline || (quiet && l.status === 'pending') ? (ios ? d.pushProblem ? 'Waiting for someone to open DeviceTrack on it.' : 'Waiting for it. Apple decides when it wakes up; it also answers when someone opens DeviceTrack.' : d.wifiOff && d.wifi?.state === 'off' ? 'Its Wi-Fi is off. It comes on within 15 minutes, then stays on and sends its location until you cancel.' : 'Waiting for the phone to connect. It then sends its location until you cancel.')
+    : l.status === 'pending' ? 'Asking the phone\u2026 this can take half a minute.'
+    : !l.repeats ? 'This app version sends its location only once. Update the app to keep tracking it.'
+    : ios ? 'It sends its location when it moves, and about every 20 minutes when Apple lets it.' : 'It sends its location about every 15 minutes and keeps its Wi-Fi on.';
   const place = l?.place, wifi = l?.wifi;
-  const locHtml = !l ? '' : `<div><h3 class="section-title">Get location</h3><div class="holder-box">
-      ${locState ? `<div>${locState}</div>` : ''}
-      ${l.status === 'waiting' ? `<div class="t-muted" style="white-space:normal">Asked ${esc(when(l.askedAt))}${l.triedAt ? ` \u00b7 last try ${esc(when(l.triedAt))}` : ''} \u00b7 stays open until it\u2019s found or you cancel</div>` : ''}
-      ${l.status === 'waiting' && (place || wifi) ? '<div class="t-muted">Last known:</div>' : ''}
-      ${wifi ? `<div><div class="big">${esc(wifi.name || 'Wi-Fi point without a name')}</div>
-        <div class="t-muted" style="white-space:normal">${esc([wifi.ssid && `Wi-Fi \u201c${wifi.ssid}\u201d`, wifi.bssid, when(wifi.at)].filter(Boolean).join(' \u00b7 '))}</div></div>` : ''}
-      ${place ? `<div><a href="https://www.google.com/maps/search/?api=1&query=${Number(place.lat)},${Number(place.lng)}" target="_blank" rel="noopener noreferrer">Open on the map</a>
-        <div class="t-muted" style="white-space:normal">${place.accuracy != null ? `within about ${Math.max(1, Math.round(place.accuracy))} m \u00b7 ` : ''}${esc(when(place.at))}</div></div>` : ''}
-      <div><button class="btn" type="button" data-act="${l.status === 'waiting' ? 'locate-stop' : 'locate'}" ${l.supported ? '' : 'disabled'}>${l.status === 'waiting' ? 'Cancel' : 'Get location'}</button></div>
-      ${wifi ? `<label class="f">Name this Wi-Fi point
-        <div class="inline"><input class="input" id="p-wifi" maxlength="60" data-bssid="${esc(wifi.bssid)}" value="${esc(wifi.name || '')}" placeholder="Office 305, meeting room">
-        <button class="btn" type="button" data-act="wifi-point">Save</button></div></label>` : ''}
+  const at = place || wifi;
+  const ringHtml = !r ? '' : `<div><h3 class="section-title">Ring phone</h3><div class="holder-box">
+      ${ringState ? `<div>${ringState}</div>` : ''}
+      ${r.supported ? pushTag : ''}
+      ${r.supported && !ios && !r.online ? `<div class="note">Seen ${d.lastSeen ? esc(when(d.lastSeen)) : 'never'} \u00b7 ${esc(clue)}</div>` : ''}
+      <div><button class="btn ${ringing ? '' : 'primary'}" type="button" data-act="${ringing ? 'ring-stop' : 'ring'}" ${r.supported ? '' : 'disabled'}>${ringing ? 'Stop ringing' : 'Ring phone'}</button></div>
+    </div></div>`;
+  const locHtml = !l ? '' : `<div><h3 class="section-title">Location</h3><div class="holder-box">
+      ${at ? `<div><div class="big">${esc(wifi?.name || (place ? 'Last known place' : `Near Wi-Fi \u201c${wifi.ssid || wifi.bssid}\u201d`))}</div>
+        <div class="note">${esc(when(at.at))}${place ? `${place.accuracy != null ? ` \u00b7 within about ${Math.max(1, Math.round(place.accuracy))} m` : ''} \u00b7 <a href="https://www.google.com/maps/search/?api=1&query=${Number(place.lat)},${Number(place.lng)}" target="_blank" rel="noopener noreferrer">Open on the map</a>` : ''}</div></div>` : ''}
+      ${l.on ? `<div>${trackTag(l)} ${locState}<div class="note">${esc([`Asked ${when(l.askedAt)}${l.askedBy ? ` by ${l.askedBy.replace(/^dashboard: /, '')}` : ''}`, l.triedAt && `last heard ${when(l.triedAt)}`].filter(Boolean).join(' \u00b7 '))}</div>
+        ${['off', 'airplane'].includes(d.mobile) ? `<div class="note">${d.mobile === 'off' ? 'Mobile data is off' : 'Airplane mode is on'}, so it can only answer on Wi-Fi.</div>` : ''}</div>` : ''}
+      ${!l.supported ? `<div>${locState}</div>` : !l.on && !at ? '<div class="note">Not asked yet.</div>' : ''}
+      <div class="inline" style="flex-wrap:wrap"><button class="btn" type="button" data-act="${l.on ? 'locate-stop' : 'locate'}" ${l.supported ? '' : 'disabled'}>${trackButton(l)}</button>
+        ${l.on && l.startedAt ? '<button class="btn ghost" type="button" data-act="locate">Get a fresh location</button>' : ''}</div>
+      ${wifi ? `<details class="sub-fold" data-fold="point" ${S.folds.has('point') ? 'open' : ''}><summary>${wifi.name ? 'Rename this place' : 'Give this place a name'}</summary>
+        <div class="inline"><input class="input" id="p-wifi" maxlength="60" data-bssid="${esc(wifi.bssid)}" value="${esc(wifi.name || '')}" placeholder="Office 305, meeting room" aria-label="Name of this place">
+        <button class="btn" type="button" data-act="wifi-point">Save</button></div></details>` : ''}
     </div></div>`;
 
   const historyHtml = history.length
@@ -820,20 +1184,24 @@ function renderPanel(full = false) {
       </div>
       ${officeField}
       <label class="f">Notes <textarea class="input" name="notes" rows="2" maxlength="300">${esc(d.notes || '')}</textarea></label>
-      <div class="inline" style="justify-content:space-between">
+      <div class="inline" style="justify-content:space-between;flex-wrap:wrap">
         <button class="btn" type="button" data-act="${d.status === 'maintenance' ? 'unmaint' : 'maint'}">${d.status === 'maintenance' ? 'Back in service' : 'Move to maintenance'}</button>
+        ${S.old || d.status === 'lost' ? '' : '<button class="btn danger" type="button" data-act="lost">Mark as lost</button>'}
         <button class="btn primary" type="submit">Save changes</button>
-      </div></form>`;
+      </div></form>
+      <div style="margin-top:14px"><button class="btn danger" type="button" data-act="remove">Remove device</button></div>`;
 
   if (full || !editing) {
+    const at = document.activeElement?.closest?.('#p-body summary')?.parentElement.dataset.fold;
     $('p-body').innerHTML = `
       <div>${holderHtml}</div>
-      ${mdmHtml}
       ${ringHtml}
       ${locHtml}
-      <div><h3 class="section-title">Details</h3>${facts}</div>
-      <div><h3 class="section-title">Edit</h3>${editHtml}</div>
-      <div><h3 class="section-title">Recent history</h3>${historyHtml}</div>`;
+      ${mdmHtml}
+      <div>${fold('details', 'Details', `${facts}<div style="margin-top:12px"><button class="btn" type="button" data-act="copy">Copy details</button></div>`)}
+      ${isAdmin() ? fold('history', 'History', `${historyHtml}${S.old ? '' : '<div style="margin-top:12px"><button class="btn" type="button" data-act="history">Full history</button></div>'}`)
+        + fold('edit', 'Edit', editHtml) : ''}</div>`;
+    if (at) $('p-body').querySelector(`[data-fold="${at}"] > summary`)?.focus();
   }
 }
 
@@ -847,15 +1215,25 @@ $('p-body').addEventListener('click', async (e) => {
     const userId = $('p-assign').value;
     if (!userId) { toast('Choose a developer first.', 'error'); $('p-assign').focus(); return; }
     const name = $('p-assign').selectedOptions[0].textContent;
-    await act(b, () => api(`/devices/${id}/checkout`, { method: 'POST', body: { userId } }), `${d.name} assigned to ${name}.`);
+    await act(b, () => api(`/devices/${id}/checkout`, { method: 'POST', body: { userId, projectId: Number($('p-project')?.value) || null } }), `${d.name} assigned to ${name}.`);
+  } else if (act_ === 'copy' || act_ === 'remove') {
+    await (act_ === 'copy' ? copyDetails(d) : removeDevice(d, b));
+    return;
+  } else if (act_ === 'lost' || act_ === 'found') {
+    const on = act_ === 'lost';
+    if (!on || await confirmBox(`Mark ${d.name} as lost?`, `Nobody can be given it until it\u2019s found.${d.holder ? ` ${d.holder.name} stays on record as the last person who had it.` : ''}`, 'Mark as lost')) {
+      await act(b, () => api(`/devices/${id}/lost`, { method: 'POST', body: { on } }), on ? `${d.name} is marked as lost.` : `${d.name} is back.`);
+    }
+  } else if (act_ === 'history') {
+    await act(b, () => openHistory(`History of ${d.name}`, `/devices/${id}/history`, d.name));
+    return;
   } else if (act_ === 'return') {
     await act(b, () => api(`/devices/${id}/return`, { method: 'POST' }), `${d.name} marked as returned.`);
   } else if (act_ === 'ring' || act_ === 'ring-stop') {
     const on = act_ === 'ring';
     await act(b, () => api(`/devices/${id}/ring`, { method: 'POST', body: { on } }), on ? (ios_(d) ? (d.pushProblem ? `${d.name} can\u2019t get alerts now. See its panel.` : `Sending alerts to ${d.name}.`) : d.ring.online ? `Ringing ${d.name}\u2026` : `${d.name} is offline. It rings if it connects within 30 minutes.`) : `Stopped ringing ${d.name}.`);
   } else if (act_ === 'locate' || act_ === 'locate-stop') {
-    const on = act_ === 'locate';
-    await act(b, () => api(`/devices/${id}/locate`, { method: 'POST', body: { on } }), on ? `Asked ${d.name} where it is.` : 'Request cancelled.');
+    await track(d, act_ === 'locate', b);
   } else if (act_ === 'wifi-point') {
     const el = $('p-wifi');
     await act(b, () => api(`/devices/${id}/wifi-point`, { method: 'POST', body: { bssid: el.dataset.bssid, name: el.value } }), el.value.trim() ? 'Wi-Fi point named.' : 'Name removed.');
@@ -881,12 +1259,15 @@ $('p-body').addEventListener('click', async (e) => {
   }
   renderPanel(true);
 });
+// "toggle" doesn't bubble, so listen on the way down.
+$('p-body').addEventListener('toggle', (e) => { const f = e.target.dataset.fold; if (f && e.target.isConnected) S.folds[e.target.open ? 'add' : 'delete'](f); }, true);
 $('p-body').addEventListener('change', async (e) => {
-  if (!e.target.matches('[data-wifi]') || S.openDevice == null) return;
-  const id = S.openDevice, wifiOff = e.target.checked;
-  await act(e.target, () => api(`/devices/${id}`, { method: 'PATCH', body: { wifiOff } }), wifiOff ? 'Wi-Fi goes off after a return.' : 'Wi-Fi stays on after a return.');
-  renderPanel(true);
-  $('p-body').querySelector('[data-wifi]')?.focus();
+  if (e.target.id === 'p-now' && S.openDevice != null) {
+    const id = S.openDevice, projectId = Number(e.target.value) || null;
+    await act(e.target, () => api(`/devices/${id}/project`, { method: 'POST', body: { projectId } }), 'Project changed.');
+    renderPanel(true);
+    return;
+  }
 });
 $('p-body').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -897,17 +1278,25 @@ $('p-body').addEventListener('submit', async (e) => {
   await act(f.querySelector('[type=submit]'), () => api(`/devices/${id}`, { method: 'PATCH', body }), 'Changes saved.');
   renderPanel(true);
 });
-$('p-delete').addEventListener('click', async (e) => {
-  const btn = e.currentTarget;
-  const d = S.data.devices.find((x) => x.id === S.openDevice);
-  if (!d) return;
+async function copyDetails(d) {
+  const text = [`${d.name} (#${d.id})`, d.assetTag && `Asset tag: ${d.assetTag}`, `Model: ${[d.manufacturer, d.model].filter(Boolean).join(' ') || '-'}`, `OS: ${osName(d.platform)} ${d.osVersion || ''}`.trim(),
+    `Status: ${STATUS_LABEL[shown(d)]}${d.holder ? `, ${d.holder.name}` : ''}`, d.project && `Project: ${d.project.name}`, `Location: ${whereText(d).text}`].filter(Boolean).join('\n');
+  try { await navigator.clipboard.writeText(text); toast('Copied.'); }
+  catch { // only https pages (and localhost) may use the clipboard directly
+    const t = document.createElement('textarea');
+    t.value = text; $('panel').append(t); t.select();
+    const ok = document.execCommand('copy'); t.remove();
+    toast(ok ? 'Copied.' : 'Couldn\u2019t copy.', ok ? 'ok' : 'error');
+  }
+}
+async function removeDevice(d, btn) {
   const ok = await confirmBox(`Remove ${d.name}?`,
-    `It disappears from the list${d.holder ? ` (it is checked out to ${d.holder.name})` : ''}. Its past activity stays in the log. ${d.tracked ? 'If the app is still installed, the phone must enroll again to come back.' : ''}`,
+    `It disappears from the list${d.holder ? ` (it is checked out to ${d.holder.name})` : ''}. Its past activity stays in the log. ${d.tracked ? 'If the app is still installed, it stops tracking the phone, and the phone must be enrolled again to come back.' : ''}`,
     'Remove device');
   if (!ok) return;
   closePanel(); // before the refresh, so the panel doesn't report the device as "removed by someone"
   await act(btn, () => api(`/devices/${d.id}`, { method: 'DELETE' }), `${d.name} removed.`);
-});
+}
 
 // ---------- add device ----------
 function openAddDevice() {
@@ -947,8 +1336,8 @@ function renderDevelopers() {
       <td class="t-muted">${u.last_checkout ? esc(ago(u.last_checkout)) : 'never'}</td>
       <td>${u.active ? '<span class="tag ok">Active</span>' : '<span class="tag">Inactive</span>'}</td>
       <td class="t-right nowrap">
-        ${u.source === 'manual' ? '<button class="btn ghost" type="button" data-act="rename">Rename</button>' : ''}
-        ${u.source === 'manual' || !synced
+        ${!isAdmin() ? '' : u.source === 'manual' ? '<button class="btn ghost" type="button" data-act="rename">Rename</button>' : ''}
+        ${!isAdmin() ? '' : u.source === 'manual' || !synced
           ? `<button class="btn ghost" type="button" data-act="${u.active ? 'deactivate' : 'activate'}">${u.active ? 'Deactivate' : 'Reactivate'}</button>`
           : '<span class="t-muted">managed in chat</span>'}
       </td></tr>`;
@@ -999,6 +1388,7 @@ $('add-dev-form').addEventListener('submit', async (e) => {
 const ACTIONS = {
   checkout: ['Checked out', 'ok'], return: ['Returned', ''], auto_return: ['Auto-returned', 'warn'], moved: ['Moved', ''],
   enrolled: ['Enrolled', ''], added: ['Added', ''], edited: ['Edited', ''], removed: ['Removed', 'bad'], developer: ['Developer', ''], mdm: ['Lock', ''], ring: ['Ring', ''], location: ['Location', ''],
+  project: ['Project', ''], wifi: ['Wi-Fi', ''], lost: ['Lost', 'bad'], offline: ['Offline', ''], conflict: ['Not counted', 'warn'], account: ['Account', ''],
 };
 function eventText(e) {
   const [label] = ACTIONS[e.action] || [e.action];
@@ -1010,11 +1400,11 @@ function eventText(e) {
   return `${label}${e.detail ? `: ${esc(e.detail)}` : ''}${by}`;
 }
 function renderActivity() {
-  seg($('f-action'), 'action', [['', 'All'], ['checkout', 'Check-outs'], ['return', 'Returns'], ['moved', 'Moves'], ['admin', 'Changes']]);
+  seg($('f-action'), 'action', [['', 'All'], ['checkout', 'Check-outs'], ['return', 'Returns'], ['moved', 'Moves'], ['offline', 'Offline'], ['admin', 'Changes']]);
   const q = S.f.aq.trim().toLowerCase();
   const list = S.data.events.filter((e) => {
     if (S.f.action === 'return' && !['return', 'auto_return'].includes(e.action)) return false;
-    if (S.f.action === 'admin' && !['enrolled', 'added', 'edited', 'removed', 'developer', 'mdm', 'ring', 'location'].includes(e.action)) return false;
+    if (S.f.action === 'admin' && !['enrolled', 'added', 'edited', 'removed', 'developer', 'mdm', 'ring', 'location', 'project', 'wifi', 'lost', 'conflict', 'account'].includes(e.action)) return false;
     if (S.f.action && !['return', 'admin'].includes(S.f.action) && e.action !== S.f.action) return false;
     return !q || [e.device_name, e.user_name, e.actor, e.detail].some((v) => v && v.toLowerCase().includes(q));
   });
@@ -1038,6 +1428,193 @@ document.addEventListener('click', (e) => {
   if (b) b.closest('dialog').close('cancel');
 });
 
+// ---------- alerts ----------
+function renderAlerts() {
+  const tone = { bad: ['Urgent', 'bad'], warn: ['Check', 'warn'], info: ['Info', ''] };
+  $('alert-rows').innerHTML = S.data.alerts.length ? S.data.alerts.map((a) => `<tr class="click" data-id="${a.deviceId}" tabindex="0"><td><span class="tag ${tone[a.level][1]}">${tone[a.level][0]}</span></td>
+    <td class="t-name">${esc(a.device)} <span class="t-muted">#${a.deviceId}</span></td><td>${esc(a.text)}</td><td class="t-right"><button class="btn ghost" type="button" tabindex="-1">Open</button></td></tr>`).join('')
+    : '<tr><td colspan="4" class="empty"><b>All good</b>No phone needs a look right now.</td></tr>';
+}
+$('alert-rows').addEventListener('click', (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) openPanel(Number(tr.dataset.id)); });
+$('alert-rows').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.dataset.id) openPanel(Number(e.target.dataset.id)); });
+
+// ---------- projects ----------
+function renderProjects() {
+  seg($('f-projects'), 'projects', [['active', 'Active'], ['archived', 'Archived'], ['', 'All']]);
+  const list = S.data.projects.filter((p) => !S.f.projects || p.archived === (S.f.projects === 'archived'));
+  const name = (id) => S.data.developers.find((u) => u.id === id)?.name;
+  $('project-rows').innerHTML = list.length ? list.map((p) => {
+    const now = S.data.devices.filter((d) => d.project?.id === p.id);
+    const people = p.members.map(name).filter(Boolean).sort();
+    return `<tr data-id="${p.id}"><td class="t-name">${esc(p.name)} ${p.archived ? '<span class="tag">archived</span>' : ''}</td>
+      <td>${now.length ? now.map((d) => `<div>${esc(d.name)} <span class="t-muted">${esc(d.holder?.name ?? '')}</span></div>`).join('') : '<span class="t-muted">\u2014</span>'}</td>
+      <td class="t-sub" title="${esc(people.join(', '))}">${people.length ? esc(people.join(', ')) : '\u2014'}</td><td class="t-muted">${p.last_used ? esc(ago(p.last_used)) : 'never'}</td>
+      <td class="t-right nowrap">${isAdmin() ? `<button class="btn ghost" type="button" data-act="history">History</button><button class="btn ghost" type="button" data-act="edit">Edit</button>
+        <button class="btn ghost" type="button" data-act="archive">${p.archived ? 'Bring back' : 'Archive'}</button>` : ''}</td></tr>`;
+  }).join('') : '<tr><td colspan="5" class="empty"><b>No projects here</b>Add one, or let people make them on the phone while checking in.</td></tr>';
+}
+$('project-rows').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-act]');
+  const p = b && S.data.projects.find((x) => x.id === Number(b.closest('tr').dataset.id));
+  if (!p) return;
+  if (b.dataset.act === 'edit') openProject(p);
+  if (b.dataset.act === 'history') await act(b, () => openHistory(`Phones used for ${p.name}`, `/projects/${p.id}/history`, p.name));
+  if (b.dataset.act === 'archive') await act(b, () => api(`/projects/${p.id}`, { method: 'PATCH', body: { archived: !p.archived } }), p.archived ? `${p.name} is back.` : `${p.name} is archived.`);
+});
+let editing_ = null;
+const countProject = () => { const el = $('project-form').elements.name; $('project-count').textContent = `${el.value.length} of ${el.maxLength} characters`; };
+$('project-form').elements.name.addEventListener('input', countProject);
+function openProject(p) {
+  editing_ = p;
+  const f = $('project-form');
+  f.reset(); f.elements.name.value = p?.name ?? ''; $('project-err').textContent = ''; countProject();
+  $('project-title').textContent = p ? 'Edit project' : 'Add a project';
+  $('project-picks').innerHTML = S.data.developers.filter((u) => u.active || p?.members.includes(u.id))
+    .map((u) => `<label><input type="checkbox" value="${esc(u.id)}" ${p?.members.includes(u.id) ? 'checked' : ''}>${esc(u.name)}</label>`).join('') || '<span class="t-muted">No developers yet.</span>';
+  $('project-dlg').showModal();
+}
+/** Keeps a dialog open with the server's answer when it says no. */
+function onSave(form, dlg, err, fn) {
+  $(form).addEventListener('submit', async (e) => {
+    if (e.submitter?.value !== 'ok') return;
+    e.preventDefault();
+    e.submitter.disabled = true;
+    try { await fn(e.target.elements); $(dlg).close(); if (S.key) await refresh(); } catch (x) { $(err).textContent = x.message; }
+    finally { e.submitter.disabled = false; }
+  });
+}
+onSave('project-form', 'project-dlg', 'project-err', async (el) => {
+  const members = [...$('project-picks').querySelectorAll('input:checked')].map((i) => i.value);
+  const id = editing_?.id ?? (await api('/projects', { method: 'POST', body: { name: el.name.value } })).project.id;
+  if (editing_ || members.length) await api(`/projects/${id}`, { method: 'PATCH', body: { name: el.name.value, members } });
+  toast('Project saved.');
+});
+
+// ---------- history ----------
+let historyRows = [], historyName = '';
+const END = { returned: 'returned', taken: 'someone else took it', handover: 'handed over', auto: 'returned by itself', idle: 'returned by itself' };
+const sessionRow = (s) => [s.device_name, s.user_name, s.project_name, s.office && (S.data.offices.find((o) => o.id === s.office)?.name ?? s.office), s.started_at, s.ended_at, s.ended_at ? END[s.end_reason] ?? s.end_reason : 'still in use'];
+const SESSION_HEAD = ['Device', 'Developer', 'Project', 'Office', 'Checked out', 'Returned', 'How it ended'];
+async function openHistory(title, path, name) {
+  const { sessions } = await api(path);
+  historyRows = sessions.map(sessionRow); historyName = name;
+  $('h-title').textContent = title;
+  $('h-body').innerHTML = `<table><thead><tr>${SESSION_HEAD.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${historyRows.map((r) => `<tr>${r.map((v, i) =>
+    `<td class="${i > 3 ? 't-muted' : 'nowrap'}">${v ? esc(i === 4 || i === 5 ? when(v) : v) : '\u2014'}</td>`).join('')}</tr>`).join('') || '<tr><td colspan="7" class="empty">Never checked out.</td></tr>'}</tbody></table>`;
+  $('history-dlg').showModal();
+}
+$('h-export').addEventListener('click', () => saveCsv([SESSION_HEAD, ...historyRows], `history-${historyName.replace(/[^\w-]+/g, '-')}.csv`));
+
+// ---------- reports ----------
+const day = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const midnight = (text, plus = 0) => { const [y, m, d] = text.split('-').map(Number); return new Date(y, m - 1, d + plus).toISOString(); };
+function renderReports(load) {
+  seg($('r-quick'), 'period', [['7', '7 days'], ['30', '30 days'], ['90', '90 days']]);
+  $('r-quick').onclick = (e) => { const b = e.target.closest('button'); if (b) { S.f.period = b.dataset.v; setPeriod(); renderReports(true); } };
+  if (!$('r-from').value) setPeriod();
+  if (load || !S.report) loadReport();
+}
+function setPeriod() {
+  const now = new Date();
+  $('r-to').value = day(now); $('r-from').value = day(new Date(now.getFullYear(), now.getMonth(), now.getDate() - Number(S.f.period) + 1));
+}
+const periodQuery = () => `from=${encodeURIComponent(midnight($('r-from').value))}&to=${encodeURIComponent(midnight($('r-to').value, 1))}`; // the last day counts too
+async function loadReport() {
+  if (!$('r-from').value || !$('r-to').value) return;
+  try { S.report = await api(`/reports?${periodQuery()}`); drawReport(); }
+  catch (e) { $('report').innerHTML = `<div class="card empty">${esc(e.message)}</div>`; }
+}
+function drawReport() {
+  const r = S.report;
+  const table = (title, head, rows, note = '') => `<div class="card"><div class="card-head">${title}<span class="t-muted">${note}</span></div><div class="scroll"><table><thead><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead>
+    <tbody>${rows.join('') || `<tr><td colspan="${head.length}" class="empty">Nothing in this period.</td></tr>`}</tbody></table></div></div>`;
+  const idle = r.byDevice.filter((d) => d.idle30), flaky = r.byDevice.filter((d) => d.offlineTimes >= 3);
+  const most = r.byDevice[0]?.hours ? r.byDevice[0] : null;
+  $('report').innerHTML = `<div class="stats"><div class="stat"><div class="k">Check-outs</div><div class="v">${r.checkouts}</div></div>
+      <div class="stat"><div class="k">Average time kept</div><div class="v">${r.averageHours ?? '\u2014'}<small> h</small></div></div>
+      <div class="stat"><div class="k">Most used</div><div class="v" style="font-size:15px;font-family:inherit">${esc(most?.name ?? '\u2014')}</div><div class="s">${most ? `${most.hours} h` : ''}</div></div>
+      <div class="stat"><div class="k">Not used for 30 days</div><div class="v">${idle.length}</div><div class="s">${esc(idle.slice(0, 3).map((d) => d.name).join(', '))}${idle.length > 3 ? '\u2026' : ''}</div></div>
+      <div class="stat"><div class="k">Often offline</div><div class="v">${flaky.length}</div><div class="s">3 times or more; worth a check</div></div></div>
+    <div class="stack">${table('By device', ['Device', 'In use', 'Hours', 'Check-outs', 'People', 'Went offline'], r.byDevice.map((d) => `<tr><td class="t-name">${esc(d.name)} ${d.idle30 ? '<span class="tag warn">unused 30 days</span>' : ''}</td>
+        <td><div class="meter"><i style="--w:${d.used}%"></i><span class="num">${d.used}%</span></div></td><td class="num">${d.hours}</td><td class="num">${d.checkouts}</td><td class="num">${d.people}</td>
+        <td class="num">${d.offlineTimes >= 3 ? `<span class="tag bad">${d.offlineTimes}\u00d7</span>` : d.offlineTimes || '\u2014'}</td></tr>`), 'share of the time it was checked out')}
+      ${table('By developer', ['Developer', 'Hours', 'Check-outs', 'Devices'], r.byDeveloper.map((d) => `<tr><td class="t-name">${esc(d.name)}</td><td class="num">${d.hours}</td><td class="num">${d.checkouts}</td><td class="num">${d.devices}</td></tr>`))}
+      ${table('By project', ['Project', 'Hours', 'Check-outs', 'Devices', 'People'], r.byProject.map((d) => `<tr><td class="t-name">${esc(d.name)}</td><td class="num">${d.hours}</td><td class="num">${d.checkouts}</td><td class="num">${d.devices}</td><td class="num">${d.people}</td></tr>`))}</div>`;
+}
+for (const id of ['r-from', 'r-to']) $(id).addEventListener('change', () => { S.f.period = ''; renderReports(true); });
+$('r-export').addEventListener('click', (e) => act(e.currentTarget, async () => {
+  const { sessions } = await api(`/sessions?${periodQuery()}`);
+  saveCsv([SESSION_HEAD, ...sessions.map(sessionRow)], `check-outs-${$('r-from').value}-to-${$('r-to').value}.csv`);
+}));
+
+// ---------- settings ----------
+async function loadSettings() {
+  try { S.settings = await api('/settings'); drawSettings(); } catch (e) { if (e.message !== 'Signed out') toast(e.message, 'error'); }
+}
+function drawSettings() {
+  const { accounts, enrollKey } = S.settings, me = S.data.me;
+  const keyText = { env: 'The one set on the server (ENROLL_KEY).', dashboard: 'Made here on the dashboard. It was shown once.', off: 'Adding phones is turned off.', missing: 'There is no key yet, so no phone can be added.' }[enrollKey];
+  $('settings').innerHTML = `
+    <div class="card"><div class="card-head">Who can sign in</div><div class="scroll"><table><thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Status</th><th class="t-right"></th></tr></thead><tbody>
+      ${accounts.map((a) => `<tr data-id="${a.id}"><td class="t-name">${esc(a.name)}${a.username === me.username ? ' <span class="t-muted">(you)</span>' : ''}</td><td>${esc(a.username)}</td>
+        <td><select class="input small" data-role aria-label="Role of ${esc(a.name)}"><option value="admin" ${a.role === 'admin' ? 'selected' : ''}>Admin</option><option value="developer" ${a.role === 'developer' ? 'selected' : ''}>Developer</option></select></td>
+        <td>${a.active ? '<span class="tag ok">Active</span>' : '<span class="tag">Off</span>'}</td>
+        <td class="t-right nowrap"><button class="btn ghost" type="button" data-act="pass">${a.username === me.username ? 'Change password' : 'New password'}</button><button class="btn ghost" type="button" data-act="toggle">${a.active ? 'Turn off' : 'Turn on'}</button></td></tr>`).join('')
+        || '<tr><td colspan="5" class="empty"><b>Everyone uses the shared password</b>Add your own admin account first. The shared password then stops working.</td></tr>'}</tbody></table></div>
+      <div class="foot"><span>Admins can do everything. Developers can see the phones, check them out and return them.</span></div></div>
+    <div class="card"><div class="card-head">Enrollment key</div><div class="card-body"><div>${keyText} You type it on a phone once, to add it.</div>
+      ${S.newKey ? `<div class="key" id="new-key">${esc(S.newKey)}</div><div class="t-muted" style="white-space:normal">Write it down now: it won\u2019t be shown again.</div>` : ''}
+      <div class="inline"><button class="btn" type="button" data-act="rotate">${enrollKey === 'off' || enrollKey === 'missing' ? 'Make a key' : 'Replace with a new key'}</button>${enrollKey === 'off' || enrollKey === 'missing' ? '' : '<button class="btn danger" type="button" data-act="key-off">Turn off adding phones</button>'}</div>
+      <div class="t-muted" style="white-space:normal">Phones that were already added keep working.</div></div></div>`;
+}
+$('settings').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-act]');
+  if (!b) return;
+  const a = S.settings.accounts.find((x) => x.id === Number(b.closest('tr')?.dataset.id));
+  if (b.dataset.act === 'pass') return openPassword(a);
+  if (b.dataset.act === 'toggle') {
+    if (a.active && !(await confirmBox(`Turn off ${a.name}?`, 'They are signed out and can\u2019t sign in until you turn it on again.', 'Turn off'))) return;
+    await act(b, () => api(`/accounts/${a.id}`, { method: 'PATCH', body: { active: !a.active } }), a.active ? `${a.name} can\u2019t sign in any more.` : `${a.name} can sign in again.`);
+  } else {
+    const off = b.dataset.act === 'key-off';
+    if (!(await confirmBox(off ? 'Turn off adding phones?' : 'Make a new enrollment key?', off ? 'No phone can be added until you make a new key.' : 'The current key stops working for adding phones.', off ? 'Turn off' : 'Make a new key'))) return;
+    await act(b, async () => { S.newKey = (await api('/enroll-key', { method: 'POST', body: { on: !off } })).key; }, off ? 'Adding phones is off.' : 'New key made.');
+  }
+  if (S.key) loadSettings();
+});
+$('settings').addEventListener('change', async (e) => {
+  if (!e.target.matches('[data-role]')) return;
+  const id = e.target.closest('tr').dataset.id;
+  await act(e.target, () => api(`/accounts/${id}`, { method: 'PATCH', body: { role: e.target.value } }), 'Role changed.');
+  if (S.key) loadSettings();
+});
+function openAccount() {
+  const f = $('account-form');
+  f.reset(); $('account-err').textContent = '';
+  $('account-note').textContent = S.data.me.shared ? 'This becomes the first admin. After that the shared password stops working, and you sign in with this account.' : 'Tell them their username and password yourself. They can change the password after signing in.';
+  if (S.data.me.shared) f.elements.name.value = S.user;
+  $('account-dlg').showModal();
+}
+onSave('account-form', 'account-dlg', 'account-err', async (el) => {
+  const { first } = await api('/accounts', { method: 'POST', body: Object.fromEntries(['name', 'username', 'role', 'password'].map((k) => [k, el[k].value])) });
+  if (first) { S.user = el.username.value.trim().toLowerCase(); $('account-dlg').close(); signOut('Account made. Sign in with it now.'); } else { toast('Account added.'); loadSettings(); }
+});
+let passFor = null;
+function openPassword(a) {
+  passFor = a;
+  $('pass-form').reset(); $('pass-err').textContent = '';
+  const mine = !a || a.username === S.data.me.username;
+  $('pass-title').textContent = mine ? 'Change your password' : `New password for ${a.name}`;
+  $('pass-current').hidden = !mine;
+  $('pass-dlg').showModal();
+}
+onSave('pass-form', 'pass-dlg', 'pass-err', async (el) => {
+  if ($('pass-current').hidden) await api(`/accounts/${passFor.id}`, { method: 'PATCH', body: { password: el.password.value } });
+  else await api('/me/password', { method: 'POST', body: { current: el.current.value, password: el.password.value } });
+  toast('Password saved.');
+});
+$('my-pass').addEventListener('click', () => openPassword(null));
+
 // ---------- render ----------
 function render() {
   if (!S.data) return;
@@ -1046,6 +1623,13 @@ function render() {
   if (S.view === 'devices') renderDevices();
   if (S.view === 'developers') renderDevelopers();
   if (S.view === 'activity') renderActivity();
+  if (S.view === 'alerts') renderAlerts();
+  if (S.view === 'projects') renderProjects();
+  // These two load their own numbers, when the page is opened.
+  if (S.view === 'reports') renderReports(S.fresh);
+  if (S.view === 'settings' && (S.fresh || !S.settings)) { S.newKey = null; loadSettings(); }
+  S.fresh = false;
+  $('my-pass').hidden = S.data.me.shared;
   renderPanel();
 }
 
@@ -1053,7 +1637,8 @@ function render() {
 (async () => {
   if (!S.key) return showGate();
   try {
-    const res = await fetch('/api/admin/snapshot', { headers: { 'X-Dashboard-Key': S.key, 'X-Dashboard-User': S.user } });
+    S.old = !(await fetch('/api/admin/login')).ok;
+    const res = await fetch('/api/admin/snapshot', { headers: signedIn() });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) return signOut(res.status === 401 ? '' : json.error || '');
     start(json);

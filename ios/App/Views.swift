@@ -129,8 +129,10 @@ private struct FilledButton: ButtonStyle {
 
 struct StatusView: View {
     @EnvironmentObject var model: AppModel
-    @State private var confirmUnenroll = false
     @State private var pickOffice = false
+    @State private var pickProject = false
+    @AppStorage("setupDone") private var setupDone = false
+    @State private var setupOpen = false
     @State private var lockAfterReturn = DTStore.shared.lockAfterReturn
     @State private var returnTurnsWifiOff = DTStore.shared.returnTurnsWifiOff
     @ObservedObject private var finder = Finder.shared
@@ -140,6 +142,7 @@ struct StatusView: View {
 
     var body: some View {
         List {
+            if model.unreachable { Section { offline } }
             Section {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(held ? "IN USE" : "AVAILABLE")
@@ -166,9 +169,29 @@ struct StatusView: View {
                         Text(held ? "Unlocking… this can need Wi-Fi or mobile data." : "Locked until someone checks in.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
-                    if model.waitingToSend {
-                        Text("Offline · saved, will send when back online")
-                            .font(.footnote).foregroundStyle(.orange)
+                    if finder.tracked {
+                        Label("An admin is tracking this \(DT.kind)'s location", systemImage: "location.fill")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if held, let state = model.state, state.hasProjects {
+                        // Like the name when checking in: tap anywhere on the field to open the list.
+                        Button { pickProject = true } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Project").font(.caption).foregroundStyle(.secondary)
+                                    Text(state.holder?.project?.name ?? "No project")
+                                        .font(state.holder?.project != nil ? .headline : .body).lineLimit(2)
+                                        .foregroundStyle(state.holder?.project != nil ? Color.primary : Look.muted)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.down").foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 14).padding(.vertical, 10)
+                            .overlay(RoundedRectangle(cornerRadius: Look.radius).stroke(Color(.separator)))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 8)
                     }
                     HStack(spacing: 10) {
                         Button { model.askWho() } label: {
@@ -186,7 +209,6 @@ struct StatusView: View {
                         }
                     }
                     .frame(maxWidth: 480) // not stretched across an iPad
-                    .disabled(model.busy)
                     .padding(.top, 8)
                 }
                 .padding(.vertical, 6)
@@ -201,35 +223,15 @@ struct StatusView: View {
                 }
             }
 
-            Section {
-                DisclosureGroup("Set up on this \(DT.kind) (once)") {
-                    SetupStep(n: 1, title: "Lock Screen widget",
-                              detail: "Long-press the Lock Screen → Customize → Lock Screen → tap the widget area → add “DeviceTrack”. Everyone sees who has the phone before unlocking it, and tapping it opens check-in.")
-                    SetupStep(n: 2, title: "Office Wi-Fi automation",
-                              detail: "Shortcuts → Automation → + → Wi-Fi → choose each office's network → Run Immediately → action “Update DeviceTrack location”. The server then knows the phone is in use, and sends a check-in reminder if nobody is checked in.")
-                    SetupStep(n: 3, title: "Check in when testing starts",
-                              detail: "Shortcuts → Automation → + → App → choose the apps you test (or Settings) → Is Opened → Run Immediately → New Blank Automation. On iOS 26 or later, add “Require check-in”. On older versions, add “Does this device need check-in?”, then “If” (result is true), and put “Check in to DeviceTrack” inside the If. It only asks when nobody has the \(DT.kind). Don't choose DeviceTrack or Shortcuts.")
-                    SetupStep(n: 4, title: "Notifications",
-                              detail: "Allow notifications for DeviceTrack so “Who's using this \(DT.kind)?” reminders arrive, and so it can ring when someone is looking for it.")
-                    SetupStep(n: 5, title: "Lock after returning",
-                              detail: "Shortcuts → + → name it exactly “\(LockShortcut.returned)” → add “Lock Screen”. Then turn this on:")
-                    Toggle("Lock after returning", isOn: $lockAfterReturn)
-                        .onChange(of: lockAfterReturn) { _, on in
-                            DTStore.shared.returnTurnsWifiOff = returnTurnsWifiOff // before it follows the other switch
-                            DTStore.shared.lockAfterReturn = on
-                        }
-                    if lockAfterReturn {
-                        Toggle("My shortcut also turns Wi-Fi off", isOn: $returnTurnsWifiOff)
-                            .onChange(of: returnTurnsWifiOff) { _, on in DTStore.shared.returnTurnsWifiOff = on }
-                        Text("Better leave Wi-Fi on: without it this \(DT.kind) can't be found. If you do turn it off, make a second shortcut named “\(LockShortcut.checkedIn)” with “Set Wi-Fi” (On).")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    SetupStep(n: 6, title: "Find a lost \(DT.kind)",
-                              detail: "Lets the dashboard ask where this \(DT.kind) is. Only when someone asks, and the activity log shows who. Choose “Allow While Using App”, tap the button again, then “Change to Always Allow”. Keep Precise Location on.")
-                    if finder.locationAllowed {
-                        Text("✓ Location is allowed").font(.footnote).foregroundStyle(.green)
-                    } else {
-                        Button("Allow location") { finder.askForLocation() }.font(.footnote.bold()).buttonStyle(.borderless)
+            if !setupDone {
+                Section { setupSteps }
+            } else if !finder.locationAllowed {
+                // The one step the app can check itself: say so when it's switched off later.
+                Section {
+                    HStack {
+                        Text("Location isn't allowed, so this \(DT.kind) can't be found").font(.footnote)
+                        Spacer()
+                        Button("Allow") { finder.askForLocation() }.font(.footnote.bold()).buttonStyle(.borderless)
                     }
                 }
             }
@@ -237,23 +239,83 @@ struct StatusView: View {
             Section {
                 HStack {
                     Text(DTStore.shared.serverURL).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    Button("Unenroll", role: .destructive) { confirmUnenroll = true }
-                        .disabled(model.state?.lockWhenFree == true) // managed: remove it on the dashboard instead
-                        .buttonStyle(.borderless)
-                        // On the button itself: iPad shows this as a popover pointing at it.
-                        .confirmationDialog("Remove this \(DT.kind)'s DeviceTrack setup?", isPresented: $confirmUnenroll, titleVisibility: .visible) {
-                            Button("Unenroll", role: .destructive) { model.unenroll() }
-                        }
+                    if setupDone {
+                        Spacer()
+                        Button("Setup steps") { setupDone = false; setupOpen = true }.buttonStyle(.borderless)
+                    }
                 }
                 .font(.footnote)
             }
         }
         .navigationTitle(model.state?.device.name ?? "DeviceTrack")
-        .refreshable { await model.refresh() }
+        .refreshable { await Task { await model.retry() }.value }
+        .sheet(isPresented: $pickProject) {
+            ProjectPicker(selected: model.state?.holder?.project) { model.setProject($0) }.environmentObject(model)
+        }
         .fullScreenCover(isPresented: $pickOffice) {
             ReturnView(selected: takenFrom).environmentObject(model)
         }
+    }
+
+    /// iOS doesn't tell the app whether a widget or an automation is there, so a person says when it's done.
+    private var setupSteps: some View {
+        DisclosureGroup("Set up on this \(DT.kind) (once)", isExpanded: $setupOpen) {
+            SetupStep(n: 1, title: "Lock Screen widget",
+                      detail: "Long-press the Lock Screen → Customize → Lock Screen → tap the widget area → add “DeviceTrack”. Everyone sees who has the phone before unlocking it, and tapping it opens check-in.")
+            SetupStep(n: 2, title: "Office Wi-Fi automation",
+                      detail: "Shortcuts → Automation → + → Wi-Fi → choose each office's network → Run Immediately → action “Update DeviceTrack location”. The server then knows the phone is in use, and sends a check-in reminder if nobody is checked in.")
+            SetupStep(n: 3, title: "Check in when testing starts",
+                      detail: "Shortcuts → Automation → + → App → choose the apps you test (or Settings) → Is Opened → Run Immediately → New Blank Automation. On iOS 26 or later, add “Require check-in”. On older versions, add “Does this device need check-in?”, then “If” (result is true), and put “Check in to DeviceTrack” inside the If. It only asks when nobody has the \(DT.kind). Don't choose DeviceTrack or Shortcuts.")
+            SetupStep(n: 4, title: "Notifications",
+                      detail: "Allow notifications for DeviceTrack so “Who's using this \(DT.kind)?” reminders arrive, and so it can ring when someone is looking for it.")
+            SetupStep(n: 5, title: "Lock after returning",
+                      detail: "Shortcuts → + → name it exactly “\(LockShortcut.returned)” → add “Lock Screen”. Then turn this on:")
+            Toggle("Lock after returning", isOn: $lockAfterReturn)
+                .onChange(of: lockAfterReturn) { _, on in
+                    DTStore.shared.returnTurnsWifiOff = returnTurnsWifiOff // before it follows the other switch
+                    DTStore.shared.lockAfterReturn = on
+                }
+            if lockAfterReturn {
+                Toggle("My shortcut also turns Wi-Fi off", isOn: $returnTurnsWifiOff)
+                    .onChange(of: returnTurnsWifiOff) { _, on in DTStore.shared.returnTurnsWifiOff = on }
+                Text("Better leave Wi-Fi on: without it this \(DT.kind) can't be found. If you do turn it off, make a second shortcut named “\(LockShortcut.checkedIn)” with “Set Wi-Fi” (On).")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            SetupStep(n: 6, title: "Find a lost \(DT.kind)",
+                      detail: "Lets an admin track where this \(DT.kind) is when it's lost. Only from when they ask until they stop, and the activity log shows who. Choose “Allow While Using App”, tap the button again, then “Change to Always Allow”. Keep Precise Location on.")
+            if finder.locationAllowed {
+                Text("✓ Location is allowed").font(.footnote).foregroundStyle(.green)
+            } else {
+                Button("Allow location") { finder.askForLocation() }.font(.footnote.bold()).buttonStyle(.borderless)
+            }
+            Button("Setup is done, hide these steps") { setupDone = true; setupOpen = false }
+                .font(.footnote.bold()).buttonStyle(.borderless)
+        }
+    }
+
+    /// What's on the screen is what this phone last heard, plus what was done on it since.
+    private var offline: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Can't reach the server", systemImage: "wifi.exclamationmark").font(.subheadline.bold()).foregroundStyle(.orange)
+            Text(offlineDetail).font(.footnote).foregroundStyle(.secondary)
+            Button(model.busy ? "Trying…" : "Try again") { Task { await model.retry() } }
+                .font(.subheadline.bold()).buttonStyle(.borderless).disabled(model.busy)
+                .padding(.top, 2)
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var offlineDetail: String {
+        var parts: [String] = []
+        if let at = DTStore.shared.confirmedAt {
+            parts.append(Calendar.current.isDateInToday(at)
+                ? "Showing what was saved at \(at.formatted(date: .omitted, time: .shortened))."
+                : "Showing what was saved on \(at.formatted(.dateTime.day().month(.abbreviated))).")
+        }
+        parts.append("You can still check out and return.")
+        let waiting = DTStore.shared.queue.count
+        if waiting > 0 { parts.append("\(waiting) change\(waiting == 1 ? " is" : "s are") saved here and will be sent by itself.") }
+        return parts.joined(separator: " ")
     }
 
     /// Where the phone was checked in, or else the holder's own office. Preselected when returning.
@@ -265,7 +327,7 @@ struct StatusView: View {
 
     /// Ask which office it's being left in; with no offices set up on the server, just return it.
     private func startReturn() {
-        if offices.isEmpty { Task { await model.giveBack() } } else { pickOffice = true }
+        if offices.isEmpty { model.giveBack() } else { pickOffice = true }
     }
 }
 
@@ -334,12 +396,10 @@ struct ReturnView: View {
             }
             Spacer(minLength: 12)
             Button {
-                Task {
-                    await model.giveBack(office: office)
-                    if model.error == nil { dismiss() }
-                }
+                model.giveBack(office: office)
+                if model.error == nil { dismiss() }
             } label: {
-                Text(model.busy ? "Returning…" : "Return").frame(maxWidth: .infinity)
+                Text("Return").frame(maxWidth: .infinity)
             }
             .buttonStyle(FilledButton())
             .disabled(office == nil)
@@ -349,7 +409,6 @@ struct ReturnView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 14)
         }
-        .disabled(model.busy)
         .padding(.horizontal, 24)
         .padding(.top, 24)
         .frame(maxWidth: 560, maxHeight: .infinity, alignment: .topLeading) // a centred column on iPad
@@ -360,16 +419,89 @@ struct ReturnView: View {
     }
 }
 
+// MARK: - Projects
+
+/// What the phone is used for: one from the list, none, or a new one.
+struct ProjectPicker: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let selected: DTProject?
+    let onPick: (DTProject?) -> Void
+    @State private var search = ""
+
+    init(selected: DTProject?, onPick: @escaping (DTProject?) -> Void) {
+        self.selected = selected
+        self.onPick = onPick
+    }
+
+    private var query: String {
+        String(search.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(DTLimits.project))
+    }
+    private var all: [DTProject] {
+        (model.state?.projects ?? []).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+    private var matches: [DTProject] { query.isEmpty ? all : all.filter { $0.name.localizedCaseInsensitiveContains(query) } }
+    private var canAdd: Bool { model.state?.canAddProjects == true }
+    private var canCreate: Bool { canAdd && !query.isEmpty && !all.contains { $0.name.caseInsensitiveCompare(query) == .orderedSame } }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if query.isEmpty { row("No project", on: selected == nil) { pick(nil) } }
+                ForEach(matches) { p in row(p.name, on: p.id == selected?.id) { pick(p) } }
+                if canCreate {
+                    Button("+  Create “\(query)”") { pick(DTProject.new(query)) }.bold()
+                } else if matches.isEmpty && !query.isEmpty {
+                    Text("No project with that name").foregroundStyle(Look.muted)
+                }
+                if canAdd && search.count >= DTLimits.project {
+                    Text("Project names can be up to \(DTLimits.project) characters").foregroundStyle(Look.muted)
+                }
+            }
+            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always),
+                        prompt: canAdd ? "Search or type a new project" : "Search projects")
+            .limit($search, to: DTLimits.project)
+            .onSubmit(of: .search) {
+                if matches.count == 1, !query.isEmpty { pick(matches[0]) } else if matches.isEmpty && canCreate { pick(DTProject.new(query)) }
+            }
+            .navigationTitle("Project")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        }
+        .preferredColorScheme(.light)
+    }
+
+    private func row(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title).foregroundStyle(on ? Look.accent : Color.primary).lineLimit(1)
+                Spacer()
+                if on { Image(systemName: "checkmark").foregroundStyle(Look.accent) }
+            }
+        }
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func pick(_ p: DTProject?) {
+        onPick(p)
+        dismiss()
+    }
+}
+
 // MARK: - Check-in screen
 
-/// Full screen: pick your name from a searchable dropdown, or, if it isn't there, create it. Then
-/// pick the office: the one from your last check-in is already selected. The field sits near the top, so the keyboard never covers it.
+/// Full screen: pick your name from a searchable dropdown, or, if it isn't there, create it. Then the office, and if
+/// you like a project: the ones from your last check-in are already selected. The field sits near the top, so the keyboard never covers it.
 struct CheckInView: View {
     @EnvironmentObject var model: AppModel
     @State private var selectedId: String?
     /// A name that isn't on the server yet; added when they check out.
     @State private var newName: String?
     @State private var office: String?
+    @State private var project: DTProject?
+    /// They picked one (or none) themselves: keep it when the name changes.
+    @State private var projectTouched = false
+    @State private var pickProject = false
     @State private var open = false
     /// They opened the list or picked an office: stop suggesting a name.
     @State private var touched = false
@@ -410,12 +542,19 @@ struct CheckInView: View {
             .compactMap { $0 }.joined(separator: "  ·  ")
     }
 
+    /// Going back changes nothing. Not while the device is really locked to this app.
+    private var canLeave: Bool { !(model.held && model.state?.shouldLock == true) }
+    /// Archived in the meantime: none. One they're just creating isn't on the list yet.
+    private var chosenProject: DTProject? {
+        guard let project else { return nil }
+        return model.state?.projects?.first { $0.id == project.id || same($0.name, project.name) } ?? (project.isNew ? project : nil)
+    }
+
     private func same(_ a: String, _ b: String) -> Bool { a.caseInsensitiveCompare(b) == .orderedSame }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Who's using\nthis \(DT.kind)?").font(.largeTitle.bold()).foregroundStyle(.primary)
-            Text(subtitle).font(.subheadline).foregroundStyle(Look.muted).padding(.top, 8)
+            header
 
             Text("YOUR NAME")
                 .font(.caption.bold()).foregroundStyle(Look.muted)
@@ -424,7 +563,13 @@ struct CheckInView: View {
             if open { dropdown.padding(.top, 8) }
             if !open && !offices.isEmpty {
                 OfficeButtons(title: "OFFICE", offices: offices,
-                              selected: Binding(get: { office }, set: { office = $0; touched = true })).padding(.top, 20).disabled(model.busy)
+                              selected: Binding(get: { office }, set: { office = $0; touched = true })).padding(.top, 20)
+            }
+            if !open && model.state?.hasProjects == true {
+                Text("PROJECT  (OPTIONAL)")
+                    .font(.caption.bold()).foregroundStyle(Look.muted)
+                    .padding(.top, 20).padding(.bottom, 8)
+                field(chosenProject.map { $0.isNew ? "\($0.name)  (new)" : $0.name } ?? "No project", chosen: chosenProject != nil, open: false) { pickProject = true }
             }
 
             if !open, let error = model.error {
@@ -441,6 +586,9 @@ struct CheckInView: View {
             if !typing { bottomBar } // leaves the room to the list while the keyboard is up
         }
         .onAppear { suggest() }
+        .sheet(isPresented: $pickProject) {
+            ProjectPicker(selected: chosenProject) { project = $0; projectTouched = true; touched = true }.environmentObject(model)
+        }
         .onChange(of: model.state?.lastHolderId) { _, _ in suggest() }
         .padding(.horizontal, 24)
         .padding(.top, 24)
@@ -450,12 +598,26 @@ struct CheckInView: View {
         .preferredColorScheme(.light)
     }
 
+    @ViewBuilder private var header: some View {
+        if canLeave {
+            Button { model.showCheckIn = false } label: {
+                Label("Back", systemImage: "chevron.left").font(.body.bold()).frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.bottom, 4)
+        }
+        Text("Who's using\nthis \(DT.kind)?").font(.largeTitle.bold()).foregroundStyle(.primary)
+        Text(subtitle).font(.subheadline).foregroundStyle(Look.muted).padding(.top, 8)
+    }
+
     private var nameField: some View {
-        Button { setOpen(!open) } label: {
+        field(selected?.name ?? newName.map { "\($0)  (new)" } ?? "Select your name", chosen: nameChosen, open: open) { setOpen(!open) }
+    }
+
+    private func field(_ title: String, chosen: Bool, open: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
             HStack {
-                Text(selected?.name ?? newName.map { "\($0)  (new)" } ?? "Select your name")
-                    .foregroundStyle(nameChosen ? Color.primary : Look.muted)
-                    .lineLimit(1)
+                Text(title).foregroundStyle(chosen ? Color.primary : Look.muted).lineLimit(1)
                 Spacer()
                 Image(systemName: open ? "chevron.up" : "chevron.down").font(.footnote.bold()).foregroundStyle(Look.muted)
             }
@@ -466,7 +628,6 @@ struct CheckInView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(model.busy)
     }
 
     private var dropdown: some View {
@@ -526,30 +687,23 @@ struct CheckInView: View {
     private var bottomBar: some View {
         VStack(spacing: 0) {
             Button {
-                let picked = office
+                setOpen(false)
                 if let user = selected {
-                    setOpen(false)
-                    Task { await model.checkout(user, office: picked) }
+                    model.checkout(user, office: office, project: chosenProject)
                 } else if let name = newName {
-                    setOpen(false)
-                    Task { await model.addAndCheckout(name: name, office: picked) }
+                    model.addAndCheckout(name: name, office: office, project: chosenProject)
                 }
             } label: {
-                Text(model.busy && !open ? "Please wait…" : "Check in").frame(maxWidth: .infinity)
+                Text("Check in").frame(maxWidth: .infinity)
             }
             .buttonStyle(FilledButton())
-            .disabled(model.busy || !nameChosen || !officePicked)
-            if model.held && model.state?.shouldLock == true { // really locked, not just meant to be
+            .disabled(!nameChosen || !officePicked)
+            .padding(.bottom, 8)
+            if !canLeave {
                 Text("Check in to unlock this \(DT.kind)")
                     .foregroundStyle(Look.muted)
                     .font(.subheadline)
-                    .padding(.vertical, 14)
-            } else {
-                Button("Just looking · 5 min") { model.snooze() }
-                    .foregroundStyle(Look.muted)
-                    .font(.subheadline.bold())
-                    .padding(.vertical, 14)
-                    .disabled(model.busy)
+                    .padding(.vertical, 6)
             }
         }
     }
@@ -563,14 +717,16 @@ struct CheckInView: View {
 
     /// Nobody has it: suggest whoever returned it last, with their office. Often they're just picking it up again.
     private func suggest() {
-        guard !touched, !model.busy, let state = model.state, state.holder == nil else { return }
+        guard !touched, let state = model.state, state.holder == nil else { return }
         let last = users.first { $0.id == state.lastHolderId }
         selectedId = last?.id
         office = offices.first { $0.id == last?.office }?.id
+        project = state.project(last?.project)
     }
 
     private func select(_ user: DTUser) {
         preselectOffice(user.office)
+        if !projectTouched { project = model.state?.project(user.project) }
         selectedId = user.id
         newName = nil
         setOpen(false)
@@ -585,13 +741,14 @@ struct CheckInView: View {
 
     private func create() {
         let name = query
-        guard canCreate, !model.busy else { return }
+        guard canCreate else { return }
         preselectOffice(nil)
+        if !projectTouched { project = nil }
         selectedId = nil
         newName = name
         setOpen(false)
         // With offices to choose from, a new person picks theirs before checking out.
-        if offices.isEmpty { Task { await model.addAndCheckout(name: name, office: nil) } }
+        if offices.isEmpty { model.addAndCheckout(name: name, office: nil, project: chosenProject) }
     }
 
     /// Done on the keyboard: pick the only match, or create the name when nobody matches.

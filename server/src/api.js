@@ -1,22 +1,19 @@
 // REST API used by the Android and iOS apps. Each phone authenticates with the
 // token it received when it enrolled (Authorization: Bearer <token>).
-import crypto from 'node:crypto';
 import express from 'express';
 import { officeForIp } from './offices.js';
 import { UserError } from './service.js';
 import { MAX, limited, personName } from './limits.js';
 import { PHONE_STATES } from './ring.js';
+import { WIFI_STATES } from './wifi.js';
+import { infoChanged, parseInfo } from './info.js';
+import { TOO_MANY, createEnrollKey, createLimiter } from './auth.js';
 
 const PLATFORMS = new Set(['android', 'ios']);
 const str = (v, max = 120) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
-function safeEqual(a, b) {
-  const x = Buffer.from(String(a));
-  const y = Buffer.from(String(b));
-  return x.length === y.length && crypto.timingSafeEqual(x, y);
-}
-
-export function createApiRouter({ store, service, config }) {
+export function createApiRouter({ store, service, config, enrollKey = createEnrollKey({ store, envKey: config.enrollKey }) }) {
+  const limiter = createLimiter();
   const router = express.Router();
   router.use(express.json({ limit: '32kb' }));
 
@@ -27,9 +24,15 @@ export function createApiRouter({ store, service, config }) {
   });
 
   router.post('/enroll', async (req, res) => {
-    if (!config.enrollKey) return res.status(503).json({ error: 'ENROLL_KEY is not set on the server.' });
+    const keyState = await enrollKey.status();
+    if (keyState === 'missing') return res.status(503).json({ error: 'ENROLL_KEY is not set on the server.' });
+    if (keyState === 'off') return res.status(403).json({ error: 'Adding phones is turned off. Ask an admin to turn it on, on the dashboard.' });
+    if (limiter.blocked(req.ip)) return res.status(429).json({ error: TOO_MANY });
     const b = req.body || {};
-    if (!safeEqual(str(b.enrollKey, 200), config.enrollKey)) return res.status(403).json({ error: 'Wrong enrollment key.' });
+    if (!(await enrollKey.matches(str(b.enrollKey, 200)))) {
+      limiter.failed(req.ip);
+      return res.status(403).json({ error: 'Wrong enrollment key.' });
+    }
     const platform = str(b.platform).toLowerCase();
     if (!PLATFORMS.has(platform)) return res.status(400).json({ error: 'platform must be android or ios.' });
     const name = limited(b.name, 'Device name', MAX.deviceName)
@@ -40,7 +43,7 @@ export function createApiRouter({ store, service, config }) {
     });
     await service.report(device, req.ip);
     await store.logEvent({ action: 'enrolled', device, actor: 'phone', detail: [device.manufacturer, device.model].filter(Boolean).join(' ') || null });
-    service.changed();
+    service.enrolled(device);
     res.json({ deviceId: device.id, token, state: await service.state(device.id) });
   });
 
@@ -50,8 +53,29 @@ export function createApiRouter({ store, service, config }) {
     const device = m ? await store.deviceByToken(m[1].trim()) : null;
     if (!device) return res.status(401).json({ error: 'Device not enrolled (or it was removed). Enroll again.' });
     req.device = device;
+    const info = parseInfo(req.get('x-dt-info'));
+    if (info && infoChanged(device, info, Date.now())) await store.saveInfo(device.id, info);
     next();
   });
+
+  /** A check-in or return the phone sends again, because our answer got lost, is only counted once. */
+  const once = (handle) => async (req, res) => {
+    const id = str(req.body?.actionId, 60);
+    if (id && await store.seenAction(req.device.id, id)) await service.report(req.device, req.ip);
+    else {
+      await handle(req);
+      if (id) await store.rememberAction(req.device.id, id);
+    }
+    res.json(await service.state(req.device.id));
+  };
+
+  /** { id } | { name } | null for "no project", or undefined from app versions without projects. */
+  const pickedProject = (req) => {
+    const b = req.body || {};
+    if (typeof b.projectName === 'string' && b.projectName.trim()) return { name: b.projectName };
+    if (typeof b.projectId === 'string') return b.projectId ? { id: b.projectId } : null;
+    return undefined;
+  };
 
   const reportBody = (b = {}) => ({
     battery: Number.isInteger(b.battery) ? b.battery : undefined,
@@ -82,17 +106,16 @@ export function createApiRouter({ store, service, config }) {
     res.json(await service.state(req.device.id));
   });
 
-  router.post('/checkout', async (req, res) => {
+  router.post('/checkout', once(async (req) => {
     await service.report(req.device, req.ip);
-    await service.checkout(req.device.id, str(req.body?.userId, MAX.id), 'app', { office: pickedOffice(req), agoMs: agoMs(req) });
-    res.json(await service.state(req.device.id));
-  });
+    await service.checkout(req.device.id, str(req.body?.userId, MAX.id), 'app', { office: pickedOffice(req), agoMs: agoMs(req), project: pickedProject(req) });
+  }));
 
   /**
    * "My name isn't in the list": adds the developer (or reuses an existing one with the
    * same name) and checks the phone out to them. The dashboard picks it up on its next poll.
    */
-  router.post('/checkout-new', async (req, res) => {
+  router.post('/checkout-new', once(async (req) => {
     const name = str(req.body?.name, 200).replace(/\s+/g, ' ');
     if (name.length < 2) throw new UserError('Please enter your name.');
     const office = pickedOffice(req);
@@ -105,19 +128,23 @@ export function createApiRouter({ store, service, config }) {
       user = await store.addManualUser(name);
       await store.logEvent({ action: 'developer', device: req.device, userName: user.name, actor: 'phone', detail: 'added from the phone' });
     }
-    await service.checkout(req.device.id, user.id, 'app', { office, agoMs: agoMs(req) });
-    res.json(await service.state(req.device.id));
-  });
+    await service.checkout(req.device.id, user.id, 'app', { office, agoMs: agoMs(req), project: pickedProject(req) });
+  }));
 
-  router.post('/return', async (req, res) => {
+  /** The holder changed what they're working on. */
+  router.post('/project', once(async (req) => {
+    await service.report(req.device, req.ip);
+    await service.setProject(req.device.id, pickedProject(req) ?? null, { userId: str(req.body?.userId, MAX.id) || null, name: str(req.body?.name, 200) || null });
+  }));
+
+  router.post('/return', once(async (req) => {
     await service.report(req.device, req.ip);
     // "idle": the phone returned itself because nobody used it. It says who it thinks has it.
     const idle = req.body?.reason === 'idle';
     await service.giveBack(req.device.id, { reason: idle ? 'idle' : 'returned', via: idle ? 'rule' : 'app',
       expect: idle ? { id: str(req.body.userId, MAX.id), name: str(req.body.name, 200) } : null,
       office: pickedOffice(req), agoMs: agoMs(req) });
-    res.json(await service.state(req.device.id));
-  });
+  }));
 
   /** iPhone/iPad managed by our MDM: did the app manage to lock itself after a return? */
   router.post('/lock-state', async (req, res) => {
@@ -128,26 +155,30 @@ export function createApiRouter({ store, service, config }) {
 
   /**
    * Android keeps this open to hear at once when it should ring or say where it is (see ring.js). It sends what it
-   * last heard. iPhones and iPads ask it without waiting, when a push woke them or the app is open: ?ring=<id or nothing>&wifiOff=0|1&locate=<id or nothing>&wait=<seconds>
+   * last heard. iPhones and iPads ask it without waiting, when a push woke them or the app is open: ?ring=<id or nothing>&wifiOff=0|1&locate=<id or nothing>&wifi=<id or nothing>&holder=<who it thinks has it>&wait=<seconds>
    */
   router.get('/commands', async (req, res) => {
     const id = req.device.id;
     if (!req.device.ring_ready) await store.setRingReady(id);
     const locates = req.query.locate !== undefined; // app versions before "Get location" don't send it
     if (locates && !req.device.loc_ready) await store.setLocateReady(id);
+    const switches = req.query.wifi !== undefined && req.device.platform === 'android'; // versions before the Wi-Fi switch don't
+    if (switches && !req.device.wifi_ready) await store.setWifiReady(id);
     await service.report(req.device, req.ip);
-    const same = (c) => (c.ring ?? '') === str(req.query.ring, 60) && c.wifiOffAfterReturn === (req.query.wifiOff === '1')
-      && (!locates || (c.locate ?? '') === str(req.query.locate, 60));
+    const holds = req.query.holder !== undefined; // app versions before 1.3 don't
+    const commands = (d) => ({ ...service.commands(d), ...(holds ? { holder: d.holder_id ?? '' } : {}) });
+    const same = (c) => (!holds || c.holder === String(req.query.holder)) && (c.ring ?? '') === str(req.query.ring, 60) && c.wifiOffAfterReturn === (req.query.wifiOff === '1')
+      && (!locates || (c.locate ?? '') === str(req.query.locate, 60)) && (!switches || (c.wifi?.id ?? '') === str(req.query.wifi, 60));
     const wait = Math.min(Math.max(Number(req.query.wait) || 0, 0), 300) * 1000;
     // Listen first, then look: a click in between isn't missed.
     const changed = wait ? service.ring.wait(id, wait, res) : null;
-    let now = service.commands(await store.getDevice(id));
+    let now = commands(await store.getDevice(id));
     if (changed && same(now)) {
       await changed;
       if (res.destroyed) return;
       const d = await store.getDevice(id);
       if (!d) return res.status(401).json({ error: 'This device was removed. Enroll again.' });
-      now = service.commands(d);
+      now = commands(d);
     } else service.ring.poke(id);
     res.json(now);
   });
@@ -165,16 +196,17 @@ export function createApiRouter({ store, service, config }) {
     res.json({ ok: true });
   });
 
-  /** Where the phone is, after the dashboard asked. */
+  /** Wi-Fi: "I'm about to switch it off", "done", or "it didn't work". */
+  router.post('/wifi', async (req, res) => {
+    const status = str(req.body?.status, 20);
+    if (!WIFI_STATES.has(status)) return res.status(400).json({ error: 'status must be accepted, done or failed.' });
+    if (await service.wifi.report(req.device.id, str(req.body?.id, 60), status)) service.ring.poke(req.device.id);
+    res.json({ ok: true });
+  });
+
+  /** Where the phone is, while it's being tracked. */
   router.post('/location', async (req, res) => {
-    const ok = await service.locate.answer(req.device, req.body ?? {});
-    if (ok === null) return res.status(400).json({ error: 'Not a usable location.' });
-    const found = req.body?.status === 'done';
-    if (ok && found) service.ring.poke(req.device.id);
-    // It may try many times: one line is enough.
-    if (ok && req.body.switchedOn === true && (found || !req.device.loc_problem)) {
-      await store.logEvent({ action: 'location', device: req.device, actor: 'phone', detail: 'location was off: switched on to answer, then off again' });
-    }
+    if (await service.located(req.device, req.body ?? {}) === null) return res.status(400).json({ error: 'Not a usable location.' });
     res.json({ ok: true });
   });
 

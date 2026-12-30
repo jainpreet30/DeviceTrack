@@ -25,19 +25,19 @@ import android.widget.TextView
 
 /**
  * Full-screen "Who's using this phone?": pick your name from a searchable dropdown, or, if it isn't
- * there, create it. Then pick the office: the one from your last check-in is already selected.
+ * there, create it. Then the office, and if you like a project: the ones from your last check-in are
+ * already selected.
  *
  * Used in two places:
- *  - by the service, drawn over every app right after unlock. It stays until someone checks out or
- *    picks "Quick look". Needs the "Display over other apps" permission.
- *  - by the app's Check out / Switch user button ([activity] set), where Back or Cancel closes it.
+ *  - by the service, drawn over every app right after unlock. It stays until someone checks in, unless
+ *    the phone already has a holder (Switch user), who can go back. Needs "Display over other apps".
+ *  - by the app's Check out / Switch user button ([activity] set), where Back closes it.
  */
 class CheckInOverlay(
     context: Context,
     private val activity: Activity? = null,
-    private val onPick: (DtUser, String?) -> Unit,
-    private val onAddName: (String, String?) -> Unit,
-    private val onSnooze: () -> Unit = {},
+    private val onPick: (DtUser, String?, DtProject?) -> Unit,
+    private val onAddName: (String, String?, DtProject?) -> Unit,
 ) {
     private val ctx = ContextThemeWrapper(context, android.R.style.Theme_Material_Light_NoActionBar)
     private val wm = context.getSystemService(WindowManager::class.java)
@@ -51,6 +51,11 @@ class CheckInOverlay(
     private lateinit var dropdownArrow: TextView
     private lateinit var officeBox: LinearLayout
     private lateinit var officeRow: LinearLayout
+    private lateinit var back: TextView
+    private lateinit var projectLabel: TextView
+    private lateinit var projectField: LinearLayout
+    private lateinit var projectText: TextView
+    private lateinit var projectArrow: TextView
     private lateinit var checkOutBtn: TextView
     private lateinit var message: TextView
     private lateinit var panel: LinearLayout
@@ -68,9 +73,20 @@ class CheckInOverlay(
     /** They opened the list or picked an office: stop suggesting a name. */
     private var touched = false
     private var imeHeight = 0
+    /** Null: the server doesn't know projects. */
+    private var projects: List<DtProject>? = null
+    private var canAddProjects = false
+    private var project: DtProject? = null
+    /** They picked one (or none) themselves: keep it when the name changes. */
+    private var projectTouched = false
+    /** The list that's open is the projects, not the names. */
+    private var forProject = false
+    private var held = false
 
     val isShowing: Boolean get() = root != null
     private val isOpen: Boolean get() = panel.visibility == View.VISIBLE
+    /** Going back changes nothing, so it's only for a phone someone already has. In the app there's a screen to go back to. */
+    val canLeave: Boolean get() = activity != null || held
 
     private fun dp(v: Int) = Ui.dp(ctx, v)
 
@@ -81,6 +97,9 @@ class CheckInOverlay(
             selected = null
             newName = null
             office = null
+            project = null
+            projectTouched = false
+            forProject = false
             imeHeight = 0
             val view = build()
             if (activity != null) showDialog(activity, view) else showOverlay(view)
@@ -142,6 +161,14 @@ class CheckInOverlay(
         // The person who already has the phone isn't offered again ("Switch user").
         val holderId = state?.holderId
         holderName = state?.holderName
+        held = holderId != null
+        back.visibility = if (canLeave) View.VISIBLE else View.GONE
+        if (state != null) {
+            projects = state.projects.takeIf { state.hasProjects }?.sortedBy { it.name.lowercase() }
+            canAddProjects = state.canAddProjects
+        }
+        // Archived in the meantime: back to none. One they're just creating isn't in the list yet.
+        project = project?.let { p -> projects?.find { it.id == p.id || it.name.equals(p.name, ignoreCase = true) } ?: p.takeIf { it == Api.newProject(it.name) && canAddProjects } }
         users = (state?.users ?: users).filter { it.id != holderId }.sortedBy { it.name.lowercase() }
         selected = selected?.let { s -> users.find { it.id == s.id } }
         offices = state?.offices ?: offices
@@ -150,6 +177,7 @@ class CheckInOverlay(
         if (state != null && holderId == null && !touched && !busy) {
             selected = users.find { it.id == state.lastHolderId }
             office = selected?.office?.takeIf { id -> offices.any { it.id == id } }
+            if (!projectTouched) project = projects?.find { it.id == selected?.project }
         }
         renderOffices()
         val parts = listOfNotNull(
@@ -165,9 +193,15 @@ class CheckInOverlay(
         refreshButton()
     }
 
-    private fun setOpen(open: Boolean) {
+    private fun setOpen(open: Boolean, projectList: Boolean = false) {
         if (busy) return
-        if (open) touched = true
+        if (open) {
+            if (isOpen) search.setText("") // from the other list
+            touched = true
+            forProject = projectList
+            search.hint = if (!projectList) "Search or type a new name" else if (canAddProjects) "Search or type a new project" else "Search projects"
+            search.filters = arrayOf(android.text.InputFilter.LengthFilter(if (projectList) Limits.PROJECT else Limits.PERSON))
+        }
         panel.visibility = if (open) View.VISIBLE else View.GONE
         if (open) {
             setMessage("")
@@ -201,33 +235,48 @@ class CheckInOverlay(
 
     // ---------- actions ----------
 
+    private fun leave() {
+        if (canLeave && !busy) dismiss()
+    }
+
     private fun query() = search.text.toString().trim().replace(Regex("\\s+"), " ")
 
     private fun matches(q: String) = if (q.isEmpty()) users else users.filter { it.name.contains(q, ignoreCase = true) }
+
+    private fun matchingProjects(q: String) = projects.orEmpty().filter { it.name.contains(q, ignoreCase = true) }
 
     private fun canCreate(q: String) =
         q.length >= 2 && Limits.validName(q) && users.none { it.name.equals(q, ignoreCase = true) } && !q.equals(holderName, ignoreCase = true)
 
     private fun select(u: DtUser) {
-        nameChosen(remembered = u.office) { selected = u; newName = null }
+        nameChosen(remembered = u.office, lastProject = u.project) { selected = u; newName = null }
     }
 
     /** With offices to choose from, a new person picks theirs before checking out. */
     private fun create(name: String) {
         if (offices.isEmpty()) return createAndCheckOut(name)
-        nameChosen(remembered = null) { selected = null; newName = name }
+        nameChosen(remembered = null, lastProject = null) { selected = null; newName = name }
     }
 
-    /** Preselects their last office, unless they tapped an office before choosing a name. */
-    private fun nameChosen(remembered: String?, apply: () -> Unit) {
+    /** Preselects their last office and project, unless they picked those before choosing a name. */
+    private fun nameChosen(remembered: String?, lastProject: String?, apply: () -> Unit) {
         val first = selected == null && newName == null
         apply()
         if (!first || office == null) office = remembered?.takeIf { id -> offices.any { it.id == id } }
+        if (!projectTouched) project = projects?.find { it.id == lastProject }
         setOpen(false)
         renderOffices()
         setMessage(if (offices.isNotEmpty() && office == null) "Now pick your office." else "")
         refreshButton()
     }
+
+    private fun pickProject(p: DtProject?) {
+        project = p
+        projectTouched = true
+        setOpen(false)
+    }
+
+    private fun canCreateProject(q: String) = canAddProjects && q.isNotEmpty() && projects.orEmpty().none { it.name.equals(q, ignoreCase = true) }
 
     private fun pickOffice(id: String) {
         if (busy) return
@@ -245,7 +294,7 @@ class CheckInOverlay(
         setOpen(false)
         busy = true
         refreshButton()
-        onPick(u, office)
+        onPick(u, office, project)
     }
 
     private fun createAndCheckOut(name: String) {
@@ -254,12 +303,21 @@ class CheckInOverlay(
         busy = true
         setMessage("Adding $name…")
         refreshButton()
-        onAddName(name, office)
+        onAddName(name, office, project)
     }
 
     /** ✓ on the keyboard: pick the only match, or create the name when nobody matches. */
     private fun submitSearch() {
         val q = query()
+        if (forProject) {
+            val found = matchingProjects(q)
+            when {
+                q.isNotEmpty() && found.size == 1 -> pickProject(found[0])
+                found.isEmpty() && canCreateProject(q) -> pickProject(Api.newProject(q))
+                else -> hideKeyboard()
+            }
+            return
+        }
         val found = matches(q)
         when {
             q.isEmpty() -> hideKeyboard()
@@ -285,8 +343,18 @@ class CheckInOverlay(
         val name = selected?.name ?: newName?.let { "$it  (new)" }
         dropdownText.text = name ?: "Select your name"
         dropdownText.setTextColor(if (name != null) Ui.INK else Ui.INK_MUTED)
-        dropdownArrow.text = if (isOpen) "▴" else "▾"
-        dropdown.background = Ui.shape(ctx, Ui.WHITE, stroke = if (isOpen) Ui.ACCENT else Ui.INK_LINE)
+        val namesOpen = isOpen && !forProject
+        dropdownArrow.text = if (namesOpen) "▴" else "▾"
+        dropdown.background = Ui.shape(ctx, Ui.WHITE, stroke = if (namesOpen) Ui.ACCENT else Ui.INK_LINE)
+
+        val show = if (projects == null) View.GONE else View.VISIBLE
+        projectLabel.visibility = show
+        projectField.visibility = show
+        val p = project
+        projectText.text = if (p == null) "No project" else if (projects.orEmpty().any { it.id == p.id }) p.name else "${p.name}  (new)"
+        projectText.setTextColor(if (p != null) Ui.INK else Ui.INK_MUTED)
+        projectArrow.text = if (isOpen && forProject) "▴" else "▾"
+        projectField.background = Ui.shape(ctx, Ui.WHITE, stroke = if (isOpen && forProject) Ui.ACCENT else Ui.INK_LINE)
     }
 
     private fun renderOffices() {
@@ -308,6 +376,19 @@ class CheckInOverlay(
     private fun renderOptions() {
         options.removeAllViews()
         val q = query()
+        if (forProject) {
+            val found = matchingProjects(q)
+            if (q.isEmpty()) row(if (project == null) "✓  No project" else "No project", if (project == null) Ui.ACCENT else Ui.INK, project == null) { pickProject(null) }
+            for (p in found) {
+                val isSel = p.id == project?.id
+                row(if (isSel) "✓  ${p.name}" else p.name, if (isSel) Ui.ACCENT else Ui.INK, isSel) { pickProject(p) }
+            }
+            if (canCreateProject(q)) row("+  Create “$q”", Ui.ACCENT, bold = true) { pickProject(Api.newProject(q)) }
+            else if (found.isEmpty() && q.isNotEmpty()) row("No project with that name", Ui.INK_MUTED)
+            if (canAddProjects && search.length() >= Limits.PROJECT) row("Project names can be up to ${Limits.PROJECT} characters", Ui.INK_MUTED)
+            fitPanel()
+            return
+        }
         val found = matches(q)
         for (u in found) {
             val isSel = u.id == selected?.id
@@ -323,14 +404,19 @@ class CheckInOverlay(
         fitPanel()
     }
 
-    /** The dropdown floats under the field. It's as tall as its rows, but always ends above the keyboard. */
+    /**
+     * The dropdown floats under its field. It's as tall as its rows, but always ends above the keyboard; if that leaves
+     * too little room it moves up over the page, which stays where it is.
+     */
     private fun fitPanel() {
         val r = root ?: return
-        if (r.height == 0 || dropdown.height == 0) return
-        val top = dropdown.bottom + dp(8) // the page starts at the top of the root
+        val field = if (forProject) projectField else dropdown
+        if (r.height == 0 || field.height == 0) return
         val want = dp(SEARCH_H + 1 + options.childCount * ROW_H + 8)
-        val room = r.height - imeHeight - top - dp(12)
-        val height = minOf(want, room).coerceAtLeast(dp(SEARCH_H + ROW_H))
+        val end = r.height - imeHeight - dp(12)
+        val atLeast = minOf(want, dp(SEARCH_H + 1 + 3 * ROW_H + 8))
+        val top = minOf(field.bottom + dp(8), end - atLeast).coerceAtLeast(page.paddingTop) // the page starts at the top of the root
+        val height = minOf(want, end - top).coerceAtLeast(dp(SEARCH_H + ROW_H))
         val lp = panel.layoutParams as FrameLayout.LayoutParams
         if (lp.topMargin != top || lp.height != height) {
             lp.topMargin = top
@@ -341,12 +427,13 @@ class CheckInOverlay(
 
     private fun build(): FrameLayout {
         val inApp = activity != null
+        val small = ctx.resources.configuration.screenHeightDp < 680
         val frame = object : FrameLayout(ctx) {
-            // Back closes the dropdown first. After that it leaves the in-app screen, but not the unlock screen.
+            // Back closes the dropdown first. After that it does the same as "← Back", if that's there.
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {
                 if (event.keyCode != KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event)
                 if (event.action == KeyEvent.ACTION_UP) {
-                    if (isOpen) setOpen(false) else if (inApp && !busy) dismiss()
+                    if (isOpen) setOpen(false) else leave()
                 }
                 return true
             }
@@ -365,14 +452,23 @@ class CheckInOverlay(
         frame.addView(page, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
         // --- header ---
-        page.addView(label("Who's using\nthis phone?", 30f, Ui.INK, bold = true).apply { setLineSpacing(0f, 1.05f) })
+        back = Ui.link(ctx, "←  Back", Ui.INK).apply {
+            textSize = 16f
+            minHeight = dp(44)
+            minWidth = dp(72)
+            gravity = Gravity.CENTER_VERTICAL
+            contentDescription = "Back"
+            setOnClickListener { leave() }
+        }
+        page.addView(back, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(4) })
+        page.addView(label(if (small) "Who's using this phone?" else "Who's using\nthis phone?", if (small) 23f else 30f, Ui.INK, bold = true).apply { setLineSpacing(0f, 1.05f) })
         subtitle = label("", 14f, Ui.INK_MUTED).apply { setPadding(0, dp(10), 0, 0); maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
         page.addView(subtitle)
 
         // --- the field ---
         page.addView(label("YOUR NAME", 11f, Ui.INK_MUTED, bold = true).apply {
             letterSpacing = 0.08f
-            setPadding(dp(2), dp(28), 0, dp(8))
+            setPadding(dp(2), dp(if (small) 18 else 28), 0, dp(8))
         })
         dropdownText = label("", 17f, Ui.INK).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END }
         dropdownArrow = label("▾", 18f, Ui.INK_MUTED)
@@ -382,7 +478,7 @@ class CheckInOverlay(
             setPadding(dp(16), 0, dp(16), 0)
             addView(dropdownText, lp(0, weight = 1f))
             addView(dropdownArrow)
-            setOnClickListener { setOpen(!isOpen) }
+            setOnClickListener { if (isOpen && !forProject) setOpen(false) else setOpen(true) }
         }
         page.addView(dropdown, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)))
 
@@ -395,18 +491,31 @@ class CheckInOverlay(
         officeRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
         officeBox.addView(officeRow, lp())
         page.addView(officeBox, lp())
+
+        // --- what for ---
+        projectLabel = label("PROJECT  (OPTIONAL)", 11f, Ui.INK_MUTED, bold = true).apply {
+            letterSpacing = 0.08f
+            setPadding(dp(2), dp(20), 0, dp(8))
+        }
+        page.addView(projectLabel)
+        projectText = label("", 17f, Ui.INK).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END }
+        projectArrow = label("▾", 18f, Ui.INK_MUTED)
+        projectField = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), 0, dp(16), 0)
+            addView(projectText, lp(0, weight = 1f))
+            addView(projectArrow)
+            setOnClickListener { if (isOpen && forProject) setOpen(false) else setOpen(true, projectList = true) }
+        }
+        page.addView(projectField, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)))
         message = label("", 14f, Ui.INK_MUTED).apply { setPadding(dp(2), dp(12), dp(2), 0); visibility = View.GONE }
         page.addView(message)
         page.addView(View(ctx), LinearLayout.LayoutParams(0, 0, 1f))
 
-        // --- bottom: the main button, then a small link ---
+        // --- bottom: the main button ---
         checkOutBtn = Ui.button(ctx, if (inApp) "Check out" else "Check in").apply { textSize = 16f; setOnClickListener { confirmPick() } }
-        page.addView(checkOutBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(54)))
-        val footer = LinearLayout(ctx).apply { gravity = Gravity.CENTER }
-        page.addView(footer, lp(top = dp(6)))
-        footer.addView(Ui.link(ctx, if (inApp) "Cancel" else "Quick look · 5 min", Ui.INK_MUTED).apply {
-            setOnClickListener { if (!busy) { if (inApp) dismiss() else onSnooze() } }
-        })
+        page.addView(checkOutBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(54)).apply { topMargin = dp(12); bottomMargin = dp(8) })
 
         // --- the dropdown: search box, then the names. Drawn over the page, so nothing moves. ---
         panel = LinearLayout(ctx).apply {

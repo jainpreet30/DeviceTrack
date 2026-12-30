@@ -88,7 +88,7 @@ test('iPhone ring: one that was offline starts over when it hears the first aler
   await req('/ring', { token: p.token, body: { id, state: 'found' } });
 });
 
-test('iPhone location: a silent push, again every 20 minutes until it is known', async () => {
+test('iPhone location: a silent push, again every 20 minutes until it is stopped', async () => {
   const p = await enroll();
   await dash(p, 'locate');
   await until(() => pushes.length === 1);
@@ -102,8 +102,14 @@ test('iPhone location: a silent push, again every 20 minutes until it is known',
   await req('/location', { token: p.token, body: { id, status: 'done', lat: 1, lng: 2, accuracy: 30, at: Date.now() } });
   skew = 60 * 60_000;
   await service.ios.nudge();
-  assert.equal(pushes.length, 2);
-  assert.equal((await view(p)).locate.status, 'done');
+  assert.equal(pushes.length, 3);
+  assert.equal((await view(p)).locate.status, 'active');
+  await dash(p, 'locate', false);
+  await until(() => pushes.length === 4);
+  assert.equal(pushes[3].data.locate, '');
+  skew = 120 * 60_000;
+  await service.ios.nudge();
+  assert.equal(pushes.length, 4);
 });
 
 test('iPhone: says why it can\'t be reached; Android phones get no push', async () => {
